@@ -38,3 +38,59 @@ def test_runner_rejects_non_validated_rows_and_duplicates(tmp_path):
 def test_runner_refuses_the_production_url():
     with pytest.raises(ValueError, match="serveur HTTP local"):
         local_api("https://bassa-ai-translator-production.up.railway.app")
+
+
+def test_internal_pilot_requires_explicit_switch(tmp_path):
+    internal = _csv(tmp_path, [_fixture(droits_confirmes="interne")])
+    with pytest.raises(ValueError, match="droits et validation"):
+        read_pairs(internal)
+    assert len(read_pairs(internal, pilote_interne=True)) == 1
+
+
+def test_bilan_rejects_mismatched_references():
+    pytest.importorskip("sacrebleu")
+    from scripts.bilan_traduction import summarize
+
+    base = dict(id="1", direction="fr→bas", candidat="A", source="bonjour",
+                reference="témoin", sortie="témoin", latence_ms=5)
+    results = summarize([base, dict(base, candidat="B", sortie="bonjour", latence_ms=20)])
+    assert results[0]["chrF++"] == 100
+    assert results[1]["copies_source"] == 1
+    with pytest.raises(ValueError, match="références différentes"):
+        summarize([base, dict(base, candidat="B", reference="autre")])
+
+
+def test_pilot_selection_is_deterministic_and_removes_variants():
+    from scripts.preparer_pilote_traduction import select_pairs
+
+    rows = [
+        ("où vas-tu ce matin", "phrase témoin A?"),
+        ("ou vas tu ce matin", "duplication"),
+        ("je ne sais pas", "phrase témoin B"),
+        ("je viens demain matin", "phrase témoin C"),
+    ]
+    selected = select_pairs(rows)
+    assert selected == select_pairs(rows)
+    assert {item[0] for item in selected} == {"question", "negation", "quotidien"}
+    assert len(selected) == 3
+
+
+def test_local_sqlite_baseline_loads_only_reader_data(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from backend.database import Base
+    from backend.models.dictionary import DictionaryEntry
+    from scripts.evaluer_traduction import local_dictionary
+
+    path = tmp_path / "banc.sqlite"
+    storage = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(storage)
+    with Session(storage) as db:
+        db.add(DictionaryEntry(source_language="fr", source_word="témoin", bassa_word="exemple"))
+        db.commit()
+    storage.dispose()
+    before = path.read_bytes()
+    run = local_dictionary(path)
+    assert run("témoin", "fr", "bas")[0] == "exemple"
+    assert run("exemple", "bas", "fr")[0] == "témoin"
+    assert path.read_bytes() == before

@@ -1,0 +1,4 @@
+# Dépendances facultatives, non installées dans l'image Railway.
+ctranslate2==4.9.2
+tokenizers==0.23.3
+sacrebleu==2.6.0

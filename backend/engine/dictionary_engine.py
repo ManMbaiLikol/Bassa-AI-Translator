@@ -402,7 +402,7 @@ def _bas_tokens(text: str) -> list[str]:
 
 
 class DictionaryEngine(TranslationEngine):
-    def __init__(self):
+    def __init__(self, db: Session | None = None):
         self._cache: dict[str, dict[str, str]] = {}  # {lang: {word: bassa_word}}
         self._multi_word: dict[str, dict[str, str]] = {}  # {lang: {multi_word: bassa}}
         self._reverse: dict[str, str] = {}       # {bassa_lower: fr_source_word}
@@ -412,7 +412,7 @@ class DictionaryEngine(TranslationEngine):
         # Corpus index for Bassa→FR phrase matching
         self._corpus_pairs: list[tuple[list[str], str, str]] = []  # ordered Basaa tokens, Basaa, French
         self._corpus_bassa_index: dict[str, list[int]] = {}  # token -> [pair_indices]
-        self.reload()
+        self.reload(db)
 
     def reload(self, db: Session = None) -> None:
         """Load dictionary entries into memory.

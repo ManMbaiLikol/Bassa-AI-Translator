@@ -14,7 +14,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def read_pairs(path):
+def read_pairs(path, *, pilote_interne=False):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
     if not rows:
@@ -25,7 +25,8 @@ def read_pairs(path):
         keys = ("id", "fr", "bas", "domaine", "provenance", "droits_confirmes", "valide")
         if any(not (row.get(key) or "").strip() for key in keys):
             raise ValueError(f"Ligne {index} : champ obligatoire manquant.")
-        if any(row[key].strip().lower() != "oui" for key in ("droits_confirmes", "valide")):
+        rights = row["droits_confirmes"].strip().lower()
+        if row["valide"].strip().lower() != "oui" or not (rights == "oui" or (pilote_interne and rights == "interne")):
             raise ValueError(f"Ligne {index} : droits et validation doivent être confirmés.")
         pair = tuple(" ".join(row[key].casefold().split()) for key in ("fr", "bas"))
         identifier = row["id"].strip()
@@ -54,6 +55,30 @@ def local_api(url):
     return translate
 
 
+def local_dictionary(database):
+    # Le banc ne passe pas par le journal d'historique de l'API.
+    from sqlalchemy import create_engine, URL
+    from sqlalchemy.orm import Session
+    import backend.models  # charge les relations du dictionnaire
+    from backend.engine.dictionary_engine import DictionaryEngine
+
+    path = database.resolve(strict=True)
+    if not path.is_file():
+        raise ValueError("Indiquez le fichier SQLite de test.")
+    url = URL.create("sqlite", database=f"file:{path}", query={"mode": "ro", "uri": "true"})
+    storage = create_engine(url)
+    try:
+        with Session(storage) as session:
+            model = DictionaryEngine(session)
+    finally:
+        storage.dispose()
+
+    def translate(text, source, _target):
+        result = model.translate(text, source)
+        return result.translated_text, result.engine, result.warnings
+    return translate
+
+
 def local_madlad(folder):
     if not folder.is_dir():
         raise ValueError("Indiquez un dossier de modèle MADLAD local.")
@@ -79,6 +104,33 @@ def local_madlad(folder):
     return translate
 
 
+def local_madlad_ct2(folder, threads=4):
+    """MADLAD quantifié, chargé exclusivement depuis un dossier local."""
+    if not folder.is_dir() or threads < 1:
+        raise ValueError("Indiquez un dossier CTranslate2 local et un nombre de threads positif.")
+    import ctranslate2
+    from tokenizers import Tokenizer
+
+    tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
+    for tag in ("<2fr>", "<2bas>"):
+        if tokenizer.token_to_id(tag) is None:
+            raise ValueError(f"Ce tokenizer ne contient pas {tag}.")
+    model = ctranslate2.Translator(str(folder), device="cpu", compute_type="int8", intra_threads=threads)
+
+    def translate(text, _source, target):
+        encoded = tokenizer.encode(f"<2{target}> {text}")
+        if len(encoded.tokens) > 512:
+            raise ValueError("Exemple trop long (512 tokens maximum pour ce protocole).")
+        output = model.translate_batch(
+            [encoded.tokens], beam_size=4, max_decoding_length=256,
+        )[0].hypotheses[0]
+        ids = [tokenizer.token_to_id(token) for token in output]
+        if any(i is None for i in ids):
+            raise ValueError("Le vocabulaire CTranslate2 et le tokenizer ne correspondent pas.")
+        return tokenizer.decode(ids, skip_special_tokens=True), "madlad-ct2-int8", []
+    return translate
+
+
 def evaluate(rows, engines):
     for row in rows:
         for source, target in (("fr", "bas"), ("bas", "fr")):
@@ -96,17 +148,27 @@ def evaluate(rows, engines):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paires", type=Path)
-    parser.add_argument("--api-locale")
+    baseline = parser.add_mutually_exclusive_group()
+    baseline.add_argument("--api-locale")
+    baseline.add_argument("--dictionnaire-sqlite", type=Path)
     parser.add_argument("--madlad-local", type=Path)
+    parser.add_argument("--madlad-ct2", type=Path)
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--pilote-interne", action="store_true",
+                        help="Jeu du projet réservé à un diagnostic interne, sans redistribution.")
     parser.add_argument("--sortie", type=Path, required=True)
     args = parser.parse_args()
     try:
-        rows = read_pairs(args.paires)
+        rows = read_pairs(args.paires, pilote_interne=args.pilote_interne)
         engines = {}
         if args.api_locale:
             engines["reference-dictionnaire"] = local_api(args.api_locale)
+        if args.dictionnaire_sqlite:
+            engines["reference-dictionnaire"] = local_dictionary(args.dictionnaire_sqlite)
         if args.madlad_local:
             engines["madlad"] = local_madlad(args.madlad_local)
+        if args.madlad_ct2:
+            engines["madlad-ct2"] = local_madlad_ct2(args.madlad_ct2, threads=args.threads)
         if not engines:
             parser.error("Indiquez au moins un moteur local.")
         counts = Counter()
