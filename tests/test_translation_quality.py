@@ -94,7 +94,7 @@ def test_generation_does_not_claim_a_calibrated_score():
     llm._client = SimpleNamespace(messages=SimpleNamespace(
         create=lambda **_: SimpleNamespace(content=[SimpleNamespace(text="nyó")], stop_reason="end_turn"),
     ))
-    llm._dict_engine = SimpleNamespace(translate=lambda *_: SimpleNamespace(word_translations=[]))
+    llm._dict_engine = SimpleNamespace(reviewed_translations=lambda *_: frozenset(), translate=lambda *_: SimpleNamespace(word_translations=[]))
     output = llm.translate("boire", "fr")
     assert output.engine == "llm-claude"
     assert output.confidence == 0.0

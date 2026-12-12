@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 from backend.config import settings
 from backend.engine.base import TranslationEngine, TranslationResult
 from backend.engine.dictionary_engine import DictionaryEngine, normalize_bassa
-from backend.engine.translation_guidance import ABSTAIN, GuidanceMemory, rejection_reason
+from backend.engine.translation_guidance import (
+    ABSTAIN, GuidanceMemory, french_polarity_rejection, rejection_reason,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,10 +83,16 @@ class LLMEngine(TranslationEngine):
                                      translated_text="", engine="translation-unavailable")
 
         guidance = self._guidance
-        exact = guidance.exact(text, source_language)
-        if exact is not None:
+        reviewed = guidance.exact_candidates(text, source_language).union(
+            self._dict_engine.reviewed_translations(text, source_language)
+        )
+        if len(reviewed) == 1:
             return TranslationResult(source_text=text, source_language=source_language,
-                                     translated_text=exact, engine="reviewed-memory")
+                                     translated_text=next(iter(reviewed)), engine="reviewed-memory")
+        if reviewed:
+            return TranslationResult(source_text=text, source_language=source_language,
+                                     translated_text="", engine="translation-unavailable",
+                                     warnings=["Plusieurs traductions vérifiées diffèrent : contexte nécessaire."])
 
         try:
             message = self._client.messages.create(
@@ -101,6 +109,10 @@ class LLMEngine(TranslationEngine):
         reason = rejection_reason(text, translated)
         if message.stop_reason == "max_tokens":
             reason = "la réponse est tronquée"
+        elif message.stop_reason != "end_turn":
+            reason = "la génération ne s’est pas terminée normalement"
+        elif not reason and source_language == "fr":
+            reason = french_polarity_rejection(text, translated)
         if reason:
             return self._fallback(text, source_language, f"Traduction automatique écartée : {reason}.")
 

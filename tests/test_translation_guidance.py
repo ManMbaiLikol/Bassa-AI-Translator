@@ -20,7 +20,7 @@ def _model(guidance, output, local_text=""):
     llm._client = SimpleNamespace(messages=SimpleNamespace(create=Mock(
         return_value=SimpleNamespace(content=[SimpleNamespace(text=output)], stop_reason="end_turn"),
     )))
-    llm._dict_engine = SimpleNamespace(translate=Mock(side_effect=lambda text, lang: TranslationResult(
+    llm._dict_engine = SimpleNamespace(reviewed_translations=Mock(return_value=frozenset()), translate=Mock(side_effect=lambda text, lang: TranslationResult(
         source_text=text, source_language=lang, translated_text=local_text, engine="dictionary",
     )))
     return llm
@@ -108,3 +108,57 @@ def test_file_requires_review_and_explicit_provider_decision(tmp_path):
     row["approved_for_provider"] = False
     p.write_text(json.dumps(row), encoding="utf-8")
     assert GuidanceMemory.load(p).exact("une phrase", "fr") == "ɓ déjà"
+
+
+def test_hybrid_reuses_unique_verified_dictionary_entry_without_calling_model(client, db):
+    from backend.models.dictionary import DictionaryEntry
+    from backend.engine.dictionary_engine import DictionaryEngine
+
+    db.add_all([
+        DictionaryEntry(source_language="fr", source_word="La cour est calme",
+                        bassa_word="réponse test", is_verified=True),
+        DictionaryEntry(source_language="fr", source_word="La cour est bruyante",
+                        bassa_word="réponse provisoire", is_verified=False),
+    ])
+    db.commit()
+    model = _model(GuidanceMemory(), "sortie factice")
+    model._dict_engine = DictionaryEngine(db)
+    known = _route(client, model, "La cour est calme.")
+    assert known["engine"] == "reviewed-memory"
+    assert known["translated_text"] == "réponse test"
+    model._client.messages.create.assert_not_called()
+    assert _route(client, model, "La cour est bruyante")["engine"] == "llm-claude"
+    model._client.messages.create.assert_called_once()
+
+
+def test_hybrid_declines_conflicting_verified_entries_without_sending_input(client):
+    memory = GuidanceMemory((_ex("Le portail se ferme", "première référence", allowed=False),))
+    model = _model(memory, "sortie factice")
+    model._dict_engine.reviewed_translations.return_value = frozenset({"autre référence"})
+    result = _route(client, model, "Le portail se ferme")
+    assert result["engine"] == "translation-unavailable" and result["translated_text"] == ""
+    assert any("contexte nécessaire" in warning for warning in result["warnings"])
+    model._client.messages.create.assert_not_called()
+
+
+@pytest.mark.parametrize(("text", "unconfirmed", "marker_fixture"), [
+    ("Le volet ne ferme pas.", "a lama", "a lama ɓé"),
+    ("Ne quittez pas la cour.", "a lama bé", "i lama bañ"),
+    ("La lampe ne brille plus.", "a lama bé", "a lama ha bé"),
+    ("Le train n’est pas encore parti.", "a lama ngi", "a yé ngi lama"),
+])
+def test_hybrid_polarity_guard(client, text, unconfirmed, marker_fixture):
+    # Synthetic outputs only exercise the markers, not translation quality.
+    model = _model(GuidanceMemory(), unconfirmed)
+    result = _route(client, model, text)
+    assert result["engine"] == "translation-unavailable"
+    model = _model(GuidanceMemory(), marker_fixture)
+    result = _route(client, model, text)
+    assert result["engine"] == "llm-claude"
+    assert any("non vérifiée" in x for x in result["warnings"])
+
+
+def test_hybrid_rejects_other_provider_stop_reasons(client):
+    model = _model(GuidanceMemory(), "sortie factice")
+    model._client.messages.create.return_value.stop_reason = "tool_use"
+    assert _route(client, model, "Le portail ferme bientôt.")["engine"] == "translation-unavailable"

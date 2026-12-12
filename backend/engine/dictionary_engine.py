@@ -515,6 +515,11 @@ class DictionaryEngine(TranslationEngine):
             if own_session:
                 db.close()
 
+    def reviewed_translations(self, text: str, language: str) -> frozenset[str]:
+        """Return only verified, full-entry candidates; never word-by-word output."""
+        key = _without_final_period(source_lookup_key(text))
+        return frozenset(self._verified_spellings.get(language, {}).get(key, ()))
+
     def _lookup(self, word: str, language: str) -> str | None:
         w = word.lower()
         cache = self._cache.get(language, {})

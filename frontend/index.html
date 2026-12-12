@@ -84,11 +84,11 @@
         <div class="engine-selector" x-show="sourceLang !== 'bas'">
             <span class="engine-label">Moteur :</span>
             <div class="engine-pills">
-                <button class="engine-pill" :class="engineType === null ? 'active' : ''" @click="setEngine(null)" title="Meilleur moteur disponible (selon config serveur)">Auto</button>
+                <button class="engine-pill" :class="engineType === null ? 'active' : ''" @click="setEngine(null)" title="Réponse vérifiée d’abord ; sinon, IA si disponible" x-text="defaultEngine === 'llm' ? 'Hybride' : 'Auto'"></button>
                 <button class="engine-pill" :class="engineType === 'dictionary' ? 'active' : ''" @click="setEngine('dictionary')" title="Dictionnaire + règles morphologiques">Dictionnaire</button>
                 <button class="engine-pill" x-show="availableEngines.includes('ml')" :class="engineType === 'ml' ? 'active' : ''" @click="setEngine('ml')" title="Recherche sémantique dans le corpus (IA)">ML / Corpus</button>
                 <button class="engine-pill" x-show="availableEngines.includes('nmt')" :class="engineType === 'nmt' ? 'active' : ''" @click="setEngine('nmt')" title="Traduction neuronale — MarianMT entraîné sur le corpus Bassa">NMT Bassa</button>
-                <button class="engine-pill" x-show="availableEngines.includes('llm')" :class="engineType === 'llm' ? 'active' : ''" @click="setEngine('llm')" title="Traduction contextuelle par Claude (nécessite clé API)">Claude IA</button>
+                <button class="engine-pill" x-show="availableEngines.includes('llm') && defaultEngine !== 'llm'" :class="engineType === 'llm' ? 'active' : ''" @click="setEngine('llm')" title="Traduction contextuelle par Claude (nécessite clé API)">Claude IA</button>
             </div>
             <template x-if="result">
                 <span class="engine-badge" x-text="'⚙ ' + result.engine"></span>
@@ -278,6 +278,7 @@
             loading: false,
             requestVersion: 0,
             availableEngines: ['dictionary'],
+            defaultEngine: 'dictionary',
             engineType: null,  // null = auto (moteur par défaut du serveur)
             feedbackSent: false,
             correctionOpen: false,
@@ -296,7 +297,10 @@
                 try {
                     const response = await apiFetch('/api/translate/engines');
                     const payload = response.ok ? await response.json() : null;
-                    if (Array.isArray(payload?.available)) this.availableEngines = payload.available;
+                    if (Array.isArray(payload?.available)) {
+                        this.availableEngines = payload.available;
+                        this.defaultEngine = payload.default;
+                    }
                 } catch {
                     // Basic options still work if the availability check fails.
                 }

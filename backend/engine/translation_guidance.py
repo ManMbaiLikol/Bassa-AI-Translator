@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 import unicodedata
 
-from backend.engine.tokenizer import comparable_numeric_literal, numeric_literals
+from backend.engine.rule_transform import french_unresolved_negation
+from backend.engine.tokenizer import comparable_numeric_literal, numeric_literals, tokenize_bassa
 
 ABSTAIN = "[TRADUCTION_INDISPONIBLE]"
 _WORDS = re.compile(r"[^\W_]+")
@@ -67,8 +68,11 @@ class GuidanceMemory:
         return cls(tuple(examples))
 
     def exact(self, text: str, lang: str) -> str | None:
-        options = self._exact.get((lang, _key(text)), set())
+        options = self.exact_candidates(text, lang)
         return next(iter(options)) if len(options) == 1 else None
+
+    def exact_candidates(self, text: str, lang: str) -> frozenset[str]:
+        return frozenset(self._exact.get((lang, _key(text)), ()))
 
     def similar(self, text: str, lang: str, limit: int = 4) -> list[dict[str, str]]:
         query = _terms(text)
@@ -117,4 +121,26 @@ def rejection_reason(source: str, output: str) -> str | None:
         return "la sortie recopie le texte source"
     if _numbers(source) != _numbers(output):
         return "des données chiffrées ont changé"
+    return None
+
+
+def french_polarity_rejection(source: str, output: str) -> str | None:
+    """Conservative check on new outputs only, not proof of a faithful translation."""
+    kind = french_unresolved_negation(source)
+    if not kind or kind == "construction avec « ne » à vérifier":
+        return None
+    words = tuple(token.replace("ɓ", "b") for token in tokenize_bassa(_key(output)))
+    negative_particle = "bé" in words or "be" in words
+    if kind == "interdiction ou consigne négative":
+        if not set(words).intersection({"bañ", "bân", "baŋ"}):
+            return "l’interdiction n’est pas confirmée"
+    elif kind == "arrêt ou disparition":
+        if not any(a == "ha" and b in {"bé", "be"} for a, b in zip(words, words[1:])):
+            return "la nuance « ne… plus » n’est pas confirmée"
+    elif kind == "action pas encore accomplie":
+        if not any(a in {"bé", "be", "yè", "yé"} and b in {"ngi", "ŋgi", "ngì", "ŋgì"}
+                   for a, b in zip(words, words[1:])):
+            return "la nuance « pas encore » n’est pas confirmée"
+    elif not negative_particle:
+        return "la négation n’est pas confirmée"
     return None
