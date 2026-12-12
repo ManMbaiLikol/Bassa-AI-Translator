@@ -433,7 +433,7 @@ nav.bassa-nav .nav-links .auth-btn:hover {
     font-size: 1.1rem;
     font-family: var(--font-bassa);
     line-height: 1.75;
-    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     background: linear-gradient(135deg, rgba(45,106,79,0.05) 0%, rgba(64,145,108,0.04) 100%);
     border: 1px dashed rgba(64,145,108,0.3);
     color: var(--text);
@@ -443,6 +443,10 @@ nav.bassa-nav .nav-links .auth-btn:hover {
     color: #aab8ae;
     font-style: italic;
 }
+
+.translation-text { white-space: pre-wrap; }
+.verified-forms ul { margin: 0.25rem 0 0.5rem; padding-inline-start: 1.3em; }
+.verified-forms small { display: block; color: var(--text-muted); }
 
 /* ── Translate Button ─────────────────────────────── */
 .btn-translate {

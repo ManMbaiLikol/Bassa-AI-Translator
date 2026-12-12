@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class TranslateRequest(BaseModel):
@@ -25,6 +25,7 @@ class TranslateResponse(BaseModel):
     warnings: list[str]
     engine: str
     history_id: int | None = None
+    verified_alternatives: list[str] = Field(default_factory=list)
 
 
 class TranslateFeedback(BaseModel):

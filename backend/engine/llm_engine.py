@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from backend.config import settings
-from backend.engine.base import TranslationEngine, TranslationResult
+from backend.engine.base import TranslationEngine, TranslationResult, ambiguous_translation
 from backend.engine.dictionary_engine import DictionaryEngine, normalize_bassa
 from backend.engine.translation_guidance import (
     ABSTAIN, GuidanceMemory, french_polarity_rejection, rejection_reason,
@@ -83,16 +83,13 @@ class LLMEngine(TranslationEngine):
                                      translated_text="", engine="translation-unavailable")
 
         guidance = self._guidance
-        reviewed = guidance.exact_candidates(text, source_language).union(
-            self._dict_engine.reviewed_translations(text, source_language)
-        )
+        dictionary_candidates = self._dict_engine.reviewed_translations(text, source_language)
+        reviewed = guidance.exact_candidates(text, source_language).union(dictionary_candidates)
         if len(reviewed) == 1:
             return TranslationResult(source_text=text, source_language=source_language,
                                      translated_text=next(iter(reviewed)), engine="reviewed-memory")
         if reviewed:
-            return TranslationResult(source_text=text, source_language=source_language,
-                                     translated_text="", engine="translation-unavailable",
-                                     warnings=["Plusieurs traductions vérifiées diffèrent : contexte nécessaire."])
+            return ambiguous_translation(text, source_language, dictionary_candidates)
 
         try:
             message = self._client.messages.create(

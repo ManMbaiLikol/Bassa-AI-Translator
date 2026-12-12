@@ -11,7 +11,7 @@ from backend.database import SessionLocal
 from backend.models.corpus import CorpusPair
 from backend.models.dictionary import DictionaryEntry
 from backend.models.grammar import GrammaticalRule
-from backend.engine.base import TranslationEngine, TranslationResult, WordTranslation
+from backend.engine.base import TranslationEngine, TranslationResult, WordTranslation, ambiguous_translation
 from backend.engine.tokenizer import is_number_token, source_lookup_key, tokenize, tokenize_bassa
 from backend.services.tonal import has_tones, strip_tones
 from backend.engine.rule_transform import apply_rules, apply_db_rules, french_unresolved_negation
@@ -433,6 +433,7 @@ class DictionaryEngine(TranslationEngine):
         verified_spellings: dict[str, dict[str, set[str]]] = {
             "fr": defaultdict(set), "en": defaultdict(set),
         }
+        verified_reverse: dict[str, dict[str, str]] = defaultdict(dict)
         self._reverse = {}
         self._reverse_relaxed = {}
         self._corpus_exact = {}
@@ -473,8 +474,14 @@ class DictionaryEngine(TranslationEngine):
                 # D'abord indexer la graphie exacte. L'index détendu est séparé
                 # et ne départage jamais deux traductions concurrentes.
                 if lang == "fr":
-                    self._reverse[_bas_key(bassa)] = entry.source_word
+                    bas_key = _bas_key(bassa)
+                    self._reverse[bas_key] = entry.source_word
+                    if entry.is_verified:
+                        verified_reverse[bas_key][_without_final_period(word)] = entry.source_word
             self._verified_spellings = verified_spellings
+            self._verified_reverse = {
+                key: frozenset(forms.values()) for key, forms in verified_reverse.items()
+            }
             relaxed: dict[str, set[str]] = defaultdict(set)
             for key, value in self._reverse.items():
                 relaxed[strip_tones(key)].add(value)
@@ -609,6 +616,9 @@ class DictionaryEngine(TranslationEngine):
     def _translate_bassa_to_fr(self, text: str) -> TranslationResult:
         text = text.strip()
         key = _bas_key(text)
+        reviewed = self._verified_reverse.get(key, frozenset())
+        if len(reviewed) > 1:
+            return ambiguous_translation(text, "bas", reviewed)
         dictionary_match = self._reverse.get(key)
         corpus_matches = self._corpus_exact.get(key, set())
         from_corpus = not dictionary_match and len(corpus_matches) == 1
@@ -676,12 +686,11 @@ class DictionaryEngine(TranslationEngine):
         phrases = self._multi_word.get(source_language, {})
         multi_match = phrases.get(text_lower)
         negation = french_unresolved_negation(text) if source_language == "fr" else None
-        # Only a unique, verified spelling may be reused if we ignore a dot.
-        # A question mark is never discarded. Exact stored matches keep priority.
-        alternatives = self._verified_spellings.get(source_language, {}).get(
-            _without_final_period(text_lower), set()
-        )
-        if not multi_match and len(alternatives) == 1:
+        # A question mark is never discarded. Do not choose among verified forms.
+        alternatives = self.reviewed_translations(text, source_language)
+        if len(alternatives) > 1:
+            return ambiguous_translation(text, source_language, alternatives)
+        if len(alternatives) == 1:
             multi_match = next(iter(alternatives))
             verified_match = True
         else:

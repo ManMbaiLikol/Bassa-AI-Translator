@@ -107,7 +107,22 @@
             </div>
             <div class="translate-box">
                 <label x-text="isGlossary() ? 'Aide mot à mot (pas une traduction de phrase)' : sourceLang === 'bas' ? 'Traduction en Fran\u00e7ais' : 'Traduction en Bassa'"></label>
-                <div class="result-area" :class="{ 'empty': !result }" x-text="result ? (result.engine === 'translation-unavailable' ? 'Aucune traduction fiable disponible.' : result.translated_text) : 'La traduction appara\u00eetra ici...'"></div>
+                <div class="result-area" :class="{ 'empty': !result }" aria-live="polite">
+                    <template x-if="!result?.verified_alternatives?.length">
+                        <span class="translation-text" x-text="result ? (result.engine === 'translation-unavailable' ? 'Aucune traduction fiable disponible.' : result.translated_text) : 'La traduction apparaîtra ici...'"></span>
+                    </template>
+                    <template x-if="result?.verified_alternatives?.length">
+                        <div class="verified-forms">
+                            <strong>Plusieurs formes vérifiées</strong>
+                            <ul>
+                                <template x-for="form in result.verified_alternatives" :key="form">
+                                    <li x-text="form"></li>
+                                </template>
+                            </ul>
+                            <small>Ajoute le contexte dans le texte de départ. Ces formes ne sont pas forcément interchangeables.</small>
+                        </div>
+                    </template>
+                </div>
                 <template x-if="result">
                     <p x-show="result.engine !== 'translation-unavailable'" class="conf-text" x-text="result.engine === 'dictionary+corpus'
                         ? 'Correspondance exacte du corpus'

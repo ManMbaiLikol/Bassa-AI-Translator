@@ -191,14 +191,16 @@ def test_verified_neutral_expression_found_with_period(engine):
     assert _translate(client, "Le train arrive bientôt ?", "fr")["translated_text"] != "témoignage"
 
 
-def test_ambiguous_period_ignored_only_if_unique(engine):
+def test_terminal_period_does_not_break_a_tie_between_verified_forms(engine):
     client = engine(
         DictionaryEntry(source_language="fr", source_word="frappe à la fenêtre",
                         bassa_word="première réponse", is_verified=True),
         DictionaryEntry(source_language="fr", source_word="frappe à la fenêtre.",
                         bassa_word="autre réponse", is_verified=True),
     )
-    assert _translate(client, "Frappe à la fenêtre.", "fr")["translated_text"] == "autre réponse"
+    result = _translate(client, "Frappe à la fenêtre.", "fr")
+    assert result["translated_text"] == ""
+    assert result["verified_alternatives"] == ["autre réponse", "première réponse"]
 
 
 @pytest.mark.parametrize("source_language", ["fr", "en", "bas"])
@@ -217,3 +219,46 @@ def test_clock_guard_accepts_equivalent_notation_and_blocks_changes():
     assert rejection_reason("Rendez-vous vers 9 h 05.", "Note 09:05.") is None
     assert rejection_reason("Rendez-vous vers 9 h 05.", "Note 09:50.") == "des données chiffrées ont changé"
     assert rejection_reason("Cela dure 2 h.", "Note 2.") == "des données chiffrées ont changé"
+
+
+def test_dictionary_exposes_verified_alternatives_without_choosing(engine):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="salutation",
+                        bassa_word="ɓè", is_verified=True),
+        DictionaryEntry(source_language="fr", source_word="salutation.",
+                        bassa_word="ɓé", is_verified=True),
+        DictionaryEntry(source_language="fr", source_word="salutation",
+                        bassa_word="ɓa", is_verified=False),
+        DictionaryEntry(source_language="fr", source_word="salutation?",
+                        bassa_word="ɓò", is_verified=True),
+    )
+    for source in ("Salutation", "Salutation."):
+        result = _translate(client, source, "fr")
+        assert result["verified_alternatives"] == ["ɓè", "ɓé"]
+        assert result["translated_text"] == "" and result["engine"] == "translation-unavailable"
+        assert result["word_translations"] == []
+    question = _translate(client, "Salutation?", "fr")
+    assert question["verified_alternatives"] == [] and question["translated_text"] == "ɓò"
+
+
+def test_reverse_options_do_not_mix_tonal_spellings_or_unverified_entries(engine):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="alpha", bassa_word="ɓè", is_verified=True),
+        DictionaryEntry(source_language="fr", source_word="bêta", bassa_word="ɓè", is_verified=True),
+        DictionaryEntry(source_language="fr", source_word="autre", bassa_word="ɓè", is_verified=False),
+        DictionaryEntry(source_language="fr", source_word="gamma", bassa_word="ɓé", is_verified=True),
+    )
+    exact = _translate(client, "ɓè", "bas")
+    assert exact["verified_alternatives"] == ["alpha", "bêta"] and exact["translated_text"] == ""
+    distinct_tone = _translate(client, "ɓé", "bas")
+    assert distinct_tone["verified_alternatives"] == [] and distinct_tone["translated_text"] == "gamma"
+
+
+def test_dictionary_uses_verified_form_ahead_of_provisional_phrase(engine):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="formule test",
+                        bassa_word="ɓè", is_verified=False),
+        DictionaryEntry(source_language="fr", source_word="formule test.",
+                        bassa_word="ɓé", is_verified=True),
+    )
+    assert _translate(client, "Formule test", "fr")["translated_text"] == "ɓé"

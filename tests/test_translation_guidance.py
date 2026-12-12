@@ -162,3 +162,14 @@ def test_hybrid_rejects_other_provider_stop_reasons(client):
     model = _model(GuidanceMemory(), "sortie factice")
     model._client.messages.create.return_value.stop_reason = "tool_use"
     assert _route(client, model, "Le portail ferme bientôt.")["engine"] == "translation-unavailable"
+
+
+def test_hybrid_returns_public_dictionary_forms_but_keeps_guidance_private(client):
+    memory = GuidanceMemory((_ex("Le portail se ferme", "référence privée", allowed=False),))
+    model = _model(memory, "sortie factice")
+    model._dict_engine.reviewed_translations.return_value = frozenset({"forme bêta", "forme alpha"})
+    result = _route(client, model, "Le portail se ferme")
+    assert result["verified_alternatives"] == ["forme alpha", "forme bêta"]
+    assert "référence privée" not in json.dumps(result, ensure_ascii=False)
+    assert not result["translated_text"]
+    model._client.messages.create.assert_not_called()

@@ -96,6 +96,7 @@ def translate(
             for w in result.word_translations
         ],
         warnings=result.warnings,
+        verified_alternatives=result.verified_alternatives,
         engine=result.engine,
         history_id=history_id,
     )
