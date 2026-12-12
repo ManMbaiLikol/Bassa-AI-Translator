@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import unicodedata
 
-from backend.engine.tokenizer import numeric_literals
+from backend.engine.tokenizer import comparable_numeric_literal, numeric_literals
 
 ABSTAIN = "[TRADUCTION_INDISPONIBLE]"
 _WORDS = re.compile(r"[^\W_]+")
@@ -107,7 +107,7 @@ def _fingerprint(text: str) -> tuple[str, ...]:
 
 
 def _numbers(text: str) -> Counter:
-    return Counter(re.sub(r"\s+", "", n).replace("−", "-") for n in numeric_literals(text))
+    return Counter(comparable_numeric_literal(n) for n in numeric_literals(text))
 
 
 def rejection_reason(source: str, output: str) -> str | None:

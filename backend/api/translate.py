@@ -34,11 +34,15 @@ def set_default_engine(engine_type: str) -> None:
 def get_engine(engine_type: str | None = None) -> TranslationEngine:
     """Retourne le moteur demandé, ou le moteur par défaut."""
     key = engine_type or _default_engine_type
-    engine = _engines.get(key)
-    if engine is None:
-        # Dernier recours : premier moteur enregistré
-        engine = next(iter(_engines.values()), None)
-    return engine
+    if engine_type is not None:
+        return _engines.get(key)
+    return _engines.get(key) or _engines.get("dictionary")
+
+
+@router.get("/translate/engines")
+def available_engines():
+    """Expose actual selectable engines, not provider configuration or secrets."""
+    return {"available": sorted(_engines), "default": _default_engine_type}
 
 
 @router.post("/translate", response_model=TranslateResponse)
@@ -61,7 +65,7 @@ def translate(
     # Seul le dictionnaire prend actuellement en charge le sens bàsàa → français.
     engine = _engines.get("dictionary") if data.source_language == "bas" else get_engine(data.engine_type)
     if engine is None:
-        raise HTTPException(status_code=503, detail="Moteur de traduction introuvable")
+        raise HTTPException(status_code=503, detail="Ce moteur de traduction n’est pas disponible. Choisis Auto ou Dictionnaire.")
 
     result = engine.translate(data.text, data.source_language)
 

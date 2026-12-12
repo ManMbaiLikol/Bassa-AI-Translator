@@ -180,3 +180,40 @@ def test_lexical_pas_or_comparative_plus_is_not_a_negation(engine):
         result = _translate(client, phrase, "fr")
         assert result["engine"] == "dictionary"
         assert "ɓé" not in result["translated_text"]
+
+
+def test_verified_neutral_expression_found_with_period(engine):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="le train arrive bientôt",
+                        bassa_word="témoignage", is_verified=True),
+    )
+    assert _translate(client, "Le train arrive bientôt.", "fr")["translated_text"] == "témoignage"
+    assert _translate(client, "Le train arrive bientôt ?", "fr")["translated_text"] != "témoignage"
+
+
+def test_ambiguous_period_ignored_only_if_unique(engine):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="frappe à la fenêtre",
+                        bassa_word="première réponse", is_verified=True),
+        DictionaryEntry(source_language="fr", source_word="frappe à la fenêtre.",
+                        bassa_word="autre réponse", is_verified=True),
+    )
+    assert _translate(client, "Frappe à la fenêtre.", "fr")["translated_text"] == "autre réponse"
+
+
+@pytest.mark.parametrize("source_language", ["fr", "en", "bas"])
+def test_hours_and_minutes_kept_together(engine, source_language):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="h", bassa_word="témoin")
+    )
+    data = _translate(client, "test 9 h 05 ; 2h ; 16h45", source_language)
+    assert [w["source"] for w in data["word_translations"][1:]] == ["9 h 05", "2h", "16h45"]
+    assert all(x in data["translated_text"] for x in ("9 h 05", "2h", "16h45"))
+
+
+def test_clock_guard_accepts_equivalent_notation_and_blocks_changes():
+    from backend.engine.translation_guidance import rejection_reason
+
+    assert rejection_reason("Rendez-vous vers 9 h 05.", "Note 09:05.") is None
+    assert rejection_reason("Rendez-vous vers 9 h 05.", "Note 09:50.") == "des données chiffrées ont changé"
+    assert rejection_reason("Cela dure 2 h.", "Note 2.") == "des données chiffrées ont changé"

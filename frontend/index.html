@@ -84,11 +84,11 @@
         <div class="engine-selector" x-show="sourceLang !== 'bas'">
             <span class="engine-label">Moteur :</span>
             <div class="engine-pills">
-                <button class="engine-pill" :class="engineType === null ? 'active' : ''" @click="engineType = null" title="Meilleur moteur disponible (selon config serveur)">Auto</button>
-                <button class="engine-pill" :class="engineType === 'dictionary' ? 'active' : ''" @click="engineType = 'dictionary'" title="Dictionnaire + règles morphologiques">Dictionnaire</button>
-                <button class="engine-pill" :class="engineType === 'ml' ? 'active' : ''" @click="engineType = 'ml'" title="Recherche sémantique dans le corpus (IA)">ML / Corpus</button>
-                <button class="engine-pill" :class="engineType === 'nmt' ? 'active' : ''" @click="engineType = 'nmt'" title="Traduction neuronale — MarianMT entraîné sur le corpus Bassa">NMT Bassa</button>
-                <button class="engine-pill" :class="engineType === 'llm' ? 'active' : ''" @click="engineType = 'llm'" title="Traduction contextuelle par Claude (nécessite clé API)">Claude IA</button>
+                <button class="engine-pill" :class="engineType === null ? 'active' : ''" @click="setEngine(null)" title="Meilleur moteur disponible (selon config serveur)">Auto</button>
+                <button class="engine-pill" :class="engineType === 'dictionary' ? 'active' : ''" @click="setEngine('dictionary')" title="Dictionnaire + règles morphologiques">Dictionnaire</button>
+                <button class="engine-pill" x-show="availableEngines.includes('ml')" :class="engineType === 'ml' ? 'active' : ''" @click="setEngine('ml')" title="Recherche sémantique dans le corpus (IA)">ML / Corpus</button>
+                <button class="engine-pill" x-show="availableEngines.includes('nmt')" :class="engineType === 'nmt' ? 'active' : ''" @click="setEngine('nmt')" title="Traduction neuronale — MarianMT entraîné sur le corpus Bassa">NMT Bassa</button>
+                <button class="engine-pill" x-show="availableEngines.includes('llm')" :class="engineType === 'llm' ? 'active' : ''" @click="setEngine('llm')" title="Traduction contextuelle par Claude (nécessite clé API)">Claude IA</button>
             </div>
             <template x-if="result">
                 <span class="engine-badge" x-text="'⚙ ' + result.engine"></span>
@@ -100,12 +100,13 @@
                 <label x-text="sourceLang === 'fr' ? 'Texte en Fran\u00e7ais' : sourceLang === 'en' ? 'English Text' : 'Texte en B\u00e0s\u00e0a'"></label>
                 <textarea
                     x-model="inputText"
+                    @input="resetResult()"
                     :placeholder="sourceLang === 'fr' ? 'Entrez votre texte ici...' : sourceLang === 'en' ? 'Enter your text here...' : 'Entrez le texte B\u00e0s\u00e0a \u00e0 traduire...'"
                     @keydown.ctrl.enter="doTranslate()"
                 ></textarea>
             </div>
             <div class="translate-box">
-                <label x-text="sourceLang === 'bas' ? 'Traduction en Fran\u00e7ais' : 'Traduction en Bassa'"></label>
+                <label x-text="isGlossary() ? 'Aide mot à mot (pas une traduction de phrase)' : sourceLang === 'bas' ? 'Traduction en Fran\u00e7ais' : 'Traduction en Bassa'"></label>
                 <div class="result-area" :class="{ 'empty': !result }" x-text="result ? (result.engine === 'translation-unavailable' ? 'Aucune traduction fiable disponible.' : result.translated_text) : 'La traduction appara\u00eetra ici...'"></div>
                 <template x-if="result">
                     <p x-show="result.engine !== 'translation-unavailable'" class="conf-text" x-text="result.engine === 'dictionary+corpus'
@@ -113,7 +114,7 @@
                         : result.engine === 'reviewed-memory'
                             ? 'Traduction relue par un locuteur'
                         : result.engine === 'dictionary'
-                            ? 'Résultat du dictionnaire'
+                            ? (isGlossary() ? 'Vérifie le sens avant de réutiliser ce résultat.' : 'Résultat du dictionnaire')
                             : result.engine === 'ml-retrieval' || result.engine === 'ml+dictionary'
                                 ? 'Résultat assisté par recherche de similarité'
                                 : 'Traduction automatique non vérifiée'"></p>
@@ -133,7 +134,7 @@
                     Cliquez sur un mot <span class="hint-chip">manquant</span> pour proposer sa traduction
                 </p>
                 <div class="word-chips">
-                    <template x-for="w in result.word_translations" :key="w.source">
+                    <template x-for="(w, index) in result.word_translations" :key="index">
                         <span
                             class="word-chip"
                             :class="w.found ? 'found' : 'not-found clickable'"
@@ -164,7 +165,7 @@
                 <span style="color:var(--text-muted);" x-text="result.engine === 'translation-unavailable' ? 'Connais-tu la traduction ?' : 'Cette traduction est-elle correcte ?'"></span>
                 <template x-if="getUser()">
                     <span style="display:flex;gap:0.5rem;">
-                        <button class="btn btn-sm" style="background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;" x-show="result.engine !== 'translation-unavailable'" @click="sendFeedback(true)">👍 Proposer cette traduction</button>
+                        <button class="btn btn-sm" style="background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;" x-show="result.engine !== 'translation-unavailable' && !isGlossary()" @click="sendFeedback(true)">👍 Proposer cette traduction</button>
                         <button class="btn btn-sm" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;" @click="openFeedbackCorrection()">👎 Corriger</button>
                     </span>
                 </template>
@@ -275,6 +276,8 @@
             inputText: '',
             result: null,
             loading: false,
+            requestVersion: 0,
+            availableEngines: ['dictionary'],
             engineType: null,  // null = auto (moteur par défaut du serveur)
             feedbackSent: false,
             correctionOpen: false,
@@ -289,15 +292,46 @@
                 submitting: false,
             },
 
-            setSourceLang(lang) {
-                this.sourceLang = lang;
+            async init() {
+                try {
+                    const response = await apiFetch('/api/translate/engines');
+                    const payload = response.ok ? await response.json() : null;
+                    if (Array.isArray(payload?.available)) this.availableEngines = payload.available;
+                } catch {
+                    // Basic options still work if the availability check fails.
+                }
+            },
+
+            isGlossary() {
+                return this.result?.warnings?.some(warning => warning.startsWith('Résultat mot à mot')) ?? false;
+            },
+
+            resetResult() {
+                this.requestVersion += 1;
                 this.result = null;
+                this.loading = false;
+                this.feedbackSent = false;
+                this.correctionOpen = false;
+                this.correctedText = '';
+            },
+
+            setEngine(engine) {
+                if (this.engineType === engine) return;
+                this.engineType = engine;
+                this.resetResult();
+            },
+
+            setSourceLang(lang) {
+                if (this.sourceLang === lang) return;
+                this.sourceLang = lang;
+                this.resetResult();
                 this.inputText = '';
                 if (lang === 'bas') this.engineType = null;
             },
 
             async doTranslate() {
-                if (!this.inputText.trim()) return;
+                if (this.loading || !this.inputText.trim()) return;
+                const version = ++this.requestVersion;
                 this.loading = true;
                 this.result = null;
                 try {
@@ -307,19 +341,21 @@
                         method: 'POST',
                         body: JSON.stringify(body)
                     });
+                    const payload = await resp.json();
+                    if (version !== this.requestVersion) return;
                     if (resp.ok) {
-                        this.result = await resp.json();
+                        this.result = payload;
                         this.feedbackSent = false;
                         this.correctionOpen = false;
                         this.correctedText = '';
                     } else {
-                        const err = await resp.json();
-                        showToast(err.detail || 'Erreur de traduction', 'error');
+                        showToast(payload.detail || 'Erreur de traduction', 'error');
                     }
                 } catch (e) {
-                    showToast('Erreur de connexion', 'error');
+                    if (version === this.requestVersion) showToast('Erreur de connexion', 'error');
+                } finally {
+                    if (version === this.requestVersion) this.loading = false;
                 }
-                this.loading = false;
             },
 
             openFeedbackCorrection() {

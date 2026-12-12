@@ -401,6 +401,12 @@ def _bas_tokens(text: str) -> list[str]:
     return tokenize_bassa(strip_tones(_bas_key(text)))
 
 
+def _without_final_period(key: str) -> str:
+    # Permit a trailing sentence dot, but not a question, ellipsis, or
+    # punctuation that could be part of a decimal literal.
+    return key[:-1].rstrip() if re.search(r"[^.?\d]\.$", key) else key
+
+
 class DictionaryEngine(TranslationEngine):
     def __init__(self, db: Session | None = None):
         self._cache: dict[str, dict[str, str]] = {}  # {lang: {word: bassa_word}}
@@ -424,6 +430,9 @@ class DictionaryEngine(TranslationEngine):
         self._cache = {"fr": {}, "en": {}}
         self._multi_word = {"fr": {}, "en": {}}
         self._verified_fr_phrases = set()
+        verified_spellings: dict[str, dict[str, set[str]]] = {
+            "fr": defaultdict(set), "en": defaultdict(set),
+        }
         self._reverse = {}
         self._reverse_relaxed = {}
         self._corpus_exact = {}
@@ -459,10 +468,13 @@ class DictionaryEngine(TranslationEngine):
                         self._verified_fr_phrases.add(word)
                 else:
                     self._cache[lang][word] = bassa
+                if lang in verified_spellings and entry.is_verified:
+                    verified_spellings[lang][_without_final_period(word)].add(bassa)
                 # D'abord indexer la graphie exacte. L'index détendu est séparé
                 # et ne départage jamais deux traductions concurrentes.
                 if lang == "fr":
                     self._reverse[_bas_key(bassa)] = entry.source_word
+            self._verified_spellings = verified_spellings
             relaxed: dict[str, set[str]] = defaultdict(set)
             for key, value in self._reverse.items():
                 relaxed[strip_tones(key)].add(value)
@@ -659,13 +671,17 @@ class DictionaryEngine(TranslationEngine):
         phrases = self._multi_word.get(source_language, {})
         multi_match = phrases.get(text_lower)
         negation = french_unresolved_negation(text) if source_language == "fr" else None
-        # A single final full stop is not a change of mood. Do not strip '?'.
-        if negation and not multi_match and re.search(r"[^.\d]\.$", text_lower):
-            without_period = text_lower[:-1].rstrip()
-            if without_period in self._verified_fr_phrases:
-                text_lower = without_period
-                multi_match = phrases.get(text_lower)
-        if multi_match and (not negation or text_lower in self._verified_fr_phrases):
+        # Only a unique, verified spelling may be reused if we ignore a dot.
+        # A question mark is never discarded. Exact stored matches keep priority.
+        alternatives = self._verified_spellings.get(source_language, {}).get(
+            _without_final_period(text_lower), set()
+        )
+        if not multi_match and len(alternatives) == 1:
+            multi_match = next(iter(alternatives))
+            verified_match = True
+        else:
+            verified_match = text_lower in self._verified_fr_phrases
+        if multi_match and (not negation or verified_match):
             return TranslationResult(
                 source_text=text,
                 translated_text=multi_match,
@@ -692,11 +708,16 @@ class DictionaryEngine(TranslationEngine):
 
         # Step 3: Multi-word lookup (greedy, longest match first)
         word_results = []
+        is_question = text_lower.endswith("?")
         i = 0
         while i < len(tokens):
             matched = False
             # Try longest multi-word match first (up to 4 tokens)
-            for length in range(min(4, len(tokens) - i), 1, -1):
+            longest = min(4, len(tokens) - i)
+            # Do not reuse a whole declarative sentence as the answer for a question.
+            if is_question and i == 0 and longest == len(tokens):
+                longest -= 1
+            for length in range(longest, 1, -1):
                 phrase = " ".join(tokens[i:i + length])
                 multi = self._multi_word.get(source_language, {}).get(phrase)
                 if multi:
@@ -725,6 +746,8 @@ class DictionaryEngine(TranslationEngine):
         # Step 5: Build result
         translated_words = [t["translated"] for t in transformed]
         translated_text = normalize_bassa(" ".join(translated_words))
+        if is_question and translated_text:
+            translated_text += " ?"
 
         # Confidence scoring: don't penalize articles/prepositions removed by rules
         grammar_words_fr = {"le", "la", "les", "un", "une", "des", "du", "de", "à", "l", "d"}

@@ -71,3 +71,15 @@ def test_translate_invalid_lang(client):
         "source_language": "de"
     })
     assert resp.status_code == 400
+
+
+def test_requested_unavailable_engine_is_not_silently_replaced(client):
+    response = client.get("/api/translate/engines")
+    assert response.status_code == 200
+    assert "dictionary" in response.json()["available"]
+    assert "nmt" not in response.json()["available"]
+    response = client.post("/api/translate", json={
+        "text": "Le voisin ouvre le portail", "source_language": "fr", "engine_type": "nmt",
+    })
+    assert response.status_code == 503
+    assert "pas disponible" in response.json()["detail"]
