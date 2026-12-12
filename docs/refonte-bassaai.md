@@ -37,3 +37,9 @@ Le lanceur compare les sorties du dictionnaire sur une base isolée et celles
 d'un checkpoint MADLAD local, sans appel à un service externe. Il ne remplace
 pas la validation par les locuteurs et ne contient pas de paires de référence
 encore non validées.
+
+### Régression Railway : apostrophes et historique
+
+- Le dictionnaire reconnaît les apostrophes droite, courbe et modificative à la recherche, sans changer le texte saisi dans l’historique ni retirer les accents.
+- Le code `bas` nécessite trois caractères. La migration `0004_history_bas_language` élargit uniquement `translation_history.source_language`, sans réécrire les valeurs existantes. Le mode MySQL génère un `ALTER TABLE` direct.
+- Vérifier en préproduction avec une base MySQL isolée, puis tester « J’ai faim », « Voici ma femme » et « Djal I Gwé me » dans l’autre sens. Le résultat mot à mot pour « Voici ma femme » reste non validé. En cas de retour arrière applicatif, conserver la colonne élargie : le downgrade refuse de tronquer des codes déjà enregistrés.

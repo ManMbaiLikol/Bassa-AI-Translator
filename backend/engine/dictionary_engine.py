@@ -12,7 +12,7 @@ from backend.models.corpus import CorpusPair
 from backend.models.dictionary import DictionaryEntry
 from backend.models.grammar import GrammaticalRule
 from backend.engine.base import TranslationEngine, TranslationResult, WordTranslation
-from backend.engine.tokenizer import is_number_token, tokenize, tokenize_bassa
+from backend.engine.tokenizer import is_number_token, source_lookup_key, tokenize, tokenize_bassa
 from backend.services.tonal import has_tones, strip_tones
 from backend.engine.rule_transform import apply_rules, apply_db_rules
 
@@ -447,7 +447,7 @@ class DictionaryEngine(TranslationEngine):
             )
             for entry in entries:
                 lang = entry.source_language
-                word = entry.source_word.lower()
+                word = source_lookup_key(entry.source_word)
                 bassa = normalize_bassa(entry.bassa_word)
                 if lang not in self._cache:
                     self._cache[lang] = {}
@@ -652,7 +652,7 @@ class DictionaryEngine(TranslationEngine):
             )
 
         # Step 1: Check for full-text match in multi-word entries
-        text_lower = text.lower().strip()
+        text_lower = source_lookup_key(text)
         multi_match = self._multi_word.get(source_language, {}).get(text_lower)
         if multi_match:
             return TranslationResult(

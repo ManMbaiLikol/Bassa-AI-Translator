@@ -13,7 +13,7 @@ class TranslationHistory(Base):
         nullable=True,
         index=True,
     )
-    source_language = Column(String(2), nullable=False, index=True)
+    source_language = Column(String(3), nullable=False, index=True)
     source_text = Column(Text, nullable=False)
     translated_text = Column(Text, nullable=False)
     engine = Column(String(50), nullable=False, index=True)

@@ -106,3 +106,39 @@ def test_translation_page_uses_result_origin_instead_of_certainty_bar(client):
     assert page.status_code == 200
     assert "Traduction automatique non vérifiée" in page.text
     assert "Math.round(result.confidence" not in page.text
+
+
+@pytest.mark.parametrize("source", ["J'ai faim", "J’ai faim", "Jʼai\u00a0faim"])
+def test_dictionary_matches_all_mobile_apostrophes(engine, source):
+    client = engine(DictionaryEntry(
+        source_language="fr", source_word="j'ai faim",
+        bassa_word="Djal I Gwé me", is_verified=True,
+    ))
+    result = _translate(client, source, "fr")
+    assert result["source_text"] == source
+    assert result["translated_text"] == "Djal I Gwé me"
+    assert len(result["word_translations"]) == 1
+
+
+def test_reverse_reference_is_saved_with_full_language_code(engine, db):
+    from backend.models.history import TranslationHistory
+
+    client = engine(DictionaryEntry(
+        source_language="fr", source_word="j'ai faim",
+        bassa_word="Djal I Gwé me", is_verified=True,
+    ))
+    result = _translate(client, "Djal I Gwé me", "bas")
+    assert result["translated_text"] == "j'ai faim"
+    history = db.get(TranslationHistory, result["history_id"])
+    assert history.source_language == "bas"
+    assert history.source_text == "Djal I Gwé me"
+
+
+def test_word_by_word_result_is_labelled_even_at_full_coverage(engine):
+    client = engine(*[
+        DictionaryEntry(source_language="fr", source_word=fr, bassa_word=bas)
+        for fr, bas in [("voici", "ìni"), ("ma", "yáêm"), ("femme", "muda")]
+    ])
+    result = _translate(client, "Voici ma femme", "fr")
+    assert result["confidence"] == 1.0  # legacy API value measures coverage only
+    assert any("mot à mot" in warning for warning in result["warnings"])

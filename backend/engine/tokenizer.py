@@ -1,4 +1,5 @@
 import re
+import unicodedata
 
 # Common French contractions and their expansions
 FR_CONTRACTIONS = {
@@ -48,9 +49,19 @@ _FR_CONTRACTIONS_SORTED = sorted(
 )
 
 
+_APOSTROPHES = str.maketrans({"’": "'", "ʼ": "'"})
+
+def normalize_source_text(text: str) -> str:
+    # Keep accents and numeric separators; normalise only the apostrophe glyph.
+    return unicodedata.normalize("NFC", text.translate(_APOSTROPHES)).lower()
+
+def source_lookup_key(text: str) -> str:
+    return " ".join(normalize_source_text(text).split())
+
+
 def tokenize_french(text: str) -> list[str]:
     """Tokenize French text, expanding contractions."""
-    text = text.lower().strip()
+    text = normalize_source_text(text).strip()
 
     # Expand contractions (pre-sorted by length, no re-sort on each call)
     for key, replacement in _FR_CONTRACTIONS_SORTED:
@@ -62,7 +73,7 @@ def tokenize_french(text: str) -> list[str]:
 
 def tokenize_english(text: str) -> list[str]:
     """Tokenize English text."""
-    text = text.lower().strip()
+    text = normalize_source_text(text).strip()
     return _RE_EN.findall(text)
 
 
