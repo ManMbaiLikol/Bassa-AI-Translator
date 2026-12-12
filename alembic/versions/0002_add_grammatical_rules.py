@@ -6,7 +6,7 @@ Create Date: 2026-05-06
 """
 from typing import Sequence, Union
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 revision: str = '0002_add_grammatical_rules'
@@ -26,9 +26,16 @@ def upgrade() -> None:
         sa.Column('priority',        sa.Integer(),   nullable=True, server_default=sa.text('0')),
         sa.Column('is_active',       sa.Boolean(),   nullable=True, server_default=sa.text('1')),
         sa.Column('created_at',      sa.DateTime(),  server_default=sa.text('NOW()')),
+        if_not_exists=True,
     )
-    op.create_index('ix_grammatical_rules_id', 'grammatical_rules', ['id'], unique=False)
+    # 0001 crée déjà la table et cet index dans la chaîne actuelle.
+    # Une base préexistante peut avoir été marquée sur une ancienne 0001.
+    if not context.is_offline_mode():
+        indexes = sa.inspect(op.get_bind()).get_indexes('grammatical_rules')
+        if not any(item['name'] == 'ix_grammatical_rules_id' for item in indexes):
+            op.create_index('ix_grammatical_rules_id', 'grammatical_rules', ['id'], unique=False)
 
 
 def downgrade() -> None:
-    op.drop_table('grammatical_rules')
+    # La table fait partie du schéma 0001. Ne pas effacer les règles au retour.
+    pass

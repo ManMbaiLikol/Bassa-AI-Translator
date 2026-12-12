@@ -59,3 +59,13 @@ def test_railway_mysql_upgrade_widens_column_without_rebuilding(monkeypatch):
     sql = output.getvalue()
     assert "ALTER TABLE translation_history MODIFY source_language VARCHAR(3) NOT NULL" in sql
     assert "DROP TABLE" not in sql
+
+
+
+def test_mysql_fresh_schema_does_not_recreate_grammar_index(monkeypatch):
+    monkeypatch.setattr(settings, "DATABASE_URL", "mysql+pymysql://example/bassa")
+    output = io.StringIO()
+    command.upgrade(Config("alembic.ini", output_buffer=output), "head", sql=True)
+    sql = output.getvalue()
+    assert "CREATE TABLE IF NOT EXISTS grammatical_rules" in sql
+    assert sql.count("CREATE INDEX ix_grammatical_rules_id") == 1
