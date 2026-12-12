@@ -20,9 +20,21 @@ FR_STOP_WORDS = {"le", "la", "les", "un", "une", "des", "du", "de", "à", "et", 
 # English stop words
 EN_STOP_WORDS = {"the", "a", "an", "is", "are", "was", "were", "in", "on", "at", "to", "for", "of", "and", "it", "this", "that"}
 
-# Pre-compiled regex patterns (compiled once at module load, not on each call)
-_RE_FR = re.compile(r"[a-zà-ÿ']+")
-_RE_EN = re.compile(r"[a-z']+")
+# Dates, heures et décimaux sont des unités à recopier, pas des mots à traduire.
+_NUMBER = r"[+−-]?\d+(?:(?<=\d)[,.:/\-]\d+|[ \u00a0\u202f]\d{3}(?!\d))*(?:[%‰])?"
+_NUMBER_RE = re.compile(_NUMBER)
+_RE_FR = re.compile(_NUMBER + r"|[a-zà-ÿ']+")
+_RE_EN = re.compile(_NUMBER + r"|[a-z']+")
+_RE_BAS = re.compile(_NUMBER + r"|[^\W\d_]+(?:['’][^\W\d_]+)*")
+
+
+def is_number_token(token: str) -> bool:
+    return _NUMBER_RE.fullmatch(token) is not None
+
+
+def tokenize_bassa(text: str) -> list[str]:
+    return _RE_BAS.findall(text)
+
 
 # Pre-sorted contractions (longest first) without the "aujourd'hui" special case
 _FR_CONTRACTIONS_SORTED = sorted(

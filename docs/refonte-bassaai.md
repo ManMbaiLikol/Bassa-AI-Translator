@@ -29,3 +29,11 @@
    ou une sortie d'IA comme une validation humaine.
 4. Tester la validation et les parcours mobiles sur un environnement de
    préproduction. Prévoir un retour arrière avant tout déploiement Railway.
+
+### Banc d'essai
+
+Le [protocole et le gabarit des paires](../evaluation/README.md) sont prêts.
+Le lanceur compare les sorties du dictionnaire sur une base isolée et celles
+d'un checkpoint MADLAD local, sans appel à un service externe. Il ne remplace
+pas la validation par les locuteurs et ne contient pas de paires de référence
+encore non validées.

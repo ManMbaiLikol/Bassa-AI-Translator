@@ -2,6 +2,7 @@
 import re
 import unicodedata
 from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 
 from sqlalchemy import case as sa_case
 from sqlalchemy.orm import Session
@@ -11,7 +12,8 @@ from backend.models.corpus import CorpusPair
 from backend.models.dictionary import DictionaryEntry
 from backend.models.grammar import GrammaticalRule
 from backend.engine.base import TranslationEngine, TranslationResult, WordTranslation
-from backend.engine.tokenizer import tokenize
+from backend.engine.tokenizer import is_number_token, tokenize, tokenize_bassa
+from backend.services.tonal import has_tones, strip_tones
 from backend.engine.rule_transform import apply_rules, apply_db_rules
 
 
@@ -390,18 +392,13 @@ EN_LEMMAS = {
 }
 
 
-_BAS_TOKEN_RE = re.compile(r"[a-zA-ZÀ-öø-ÿƀ-ɏḀ-ỿ']+")
-_MN_CATEGORY = "Mn"
+def _bas_key(text: str) -> str:
+    return " ".join(normalize_bassa(text).lower().replace("’", "'").split())
 
 
 def _bas_tokens(text: str) -> list[str]:
-    """Tokenize Bassa text into diacritic-stripped lowercase tokens (≥2 chars)."""
-    # NFD the whole text once, strip combining marks, then extract words
-    plain = "".join(
-        c for c in unicodedata.normalize("NFD", text.lower())
-        if unicodedata.category(c) != _MN_CATEGORY
-    )
-    return [w for w in _BAS_TOKEN_RE.findall(plain) if len(w) >= 2]
+    # Retirer les tons, jamais les lettres distinctes (ñ, ŋ, ɓ, ɛ…).
+    return tokenize_bassa(strip_tones(_bas_key(text)))
 
 
 class DictionaryEngine(TranslationEngine):
@@ -409,10 +406,11 @@ class DictionaryEngine(TranslationEngine):
         self._cache: dict[str, dict[str, str]] = {}  # {lang: {word: bassa_word}}
         self._multi_word: dict[str, dict[str, str]] = {}  # {lang: {multi_word: bassa}}
         self._reverse: dict[str, str] = {}       # {bassa_lower: fr_source_word}
-        self._reverse_multi: dict[str, str] = {} # {bassa_phrase_lower: fr_source_word}
+        self._reverse_relaxed: dict[str, set[str]] = {}
+        self._corpus_exact: dict[str, set[str]] = {}
         self._db_rules: list[dict] = []
         # Corpus index for Bassa→FR phrase matching
-        self._corpus_pairs: list[tuple[frozenset, str, str]] = []  # (bassa_token_set, bassa_text, fr_text)
+        self._corpus_pairs: list[tuple[list[str], str, str]] = []  # ordered Basaa tokens, Basaa, French
         self._corpus_bassa_index: dict[str, list[int]] = {}  # token -> [pair_indices]
         self.reload()
 
@@ -426,7 +424,8 @@ class DictionaryEngine(TranslationEngine):
         self._cache = {"fr": {}, "en": {}}
         self._multi_word = {"fr": {}, "en": {}}
         self._reverse = {}
-        self._reverse_multi = {}
+        self._reverse_relaxed = {}
+        self._corpus_exact = {}
         self._corpus_pairs = []
         self._corpus_bassa_index = {}
         own_session = db is None
@@ -457,17 +456,14 @@ class DictionaryEngine(TranslationEngine):
                     self._multi_word[lang][word] = bassa
                 else:
                     self._cache[lang][word] = bassa
-                # Build reverse cache (Bassa→FR) from French entries only
+                # D'abord indexer la graphie exacte. L'index détendu est séparé
+                # et ne départage jamais deux traductions concurrentes.
                 if lang == "fr":
-                    bassa_key = bassa.lower().strip()
-                    bassa_key_plain = unicodedata.normalize("NFD", bassa_key)
-                    bassa_key_plain = "".join(c for c in bassa_key_plain if unicodedata.category(c) != "Mn")
-                    if " " in bassa_key:
-                        self._reverse_multi[bassa_key] = entry.source_word
-                        self._reverse_multi[bassa_key_plain] = entry.source_word
-                    else:
-                        self._reverse[bassa_key] = entry.source_word
-                        self._reverse[bassa_key_plain] = entry.source_word
+                    self._reverse[_bas_key(bassa)] = entry.source_word
+            relaxed: dict[str, set[str]] = defaultdict(set)
+            for key, value in self._reverse.items():
+                relaxed[strip_tones(key)].add(value)
+            self._reverse_relaxed = dict(relaxed)
             self._db_rules = [
                 {
                     "source_language": r.source_language,
@@ -480,24 +476,26 @@ class DictionaryEngine(TranslationEngine):
                 .order_by(GrammaticalRule.priority)
                 .all()
             ]
-            # Build corpus inverted index for Bassa→FR phrase matching
-            corpus_entries = (
-                db.query(CorpusPair.bassa_text, CorpusPair.source_text)
-                .filter(CorpusPair.source_language == "fr")
-                .all()
-            )
+            corpus_entries = db.query(CorpusPair.bassa_text, CorpusPair.source_text).filter(
+                CorpusPair.source_language == "fr",
+                CorpusPair.is_verified.is_(True),
+            ).order_by(CorpusPair.id).all()
             bassa_index: dict[str, list[int]] = defaultdict(list)
-            corpus_pairs: list[tuple[frozenset, str, str]] = []
+            exact: dict[str, set[str]] = defaultdict(set)
+            corpus_pairs: list[tuple[list[str], str, str]] = []
             for bas_text, fr_text in corpus_entries:
+                key = _bas_key(bas_text)
                 tokens = _bas_tokens(bas_text)
-                if not tokens:
+                if not key or not fr_text.strip() or not tokens:
                     continue
+                exact[key].add(fr_text.strip())
                 pair_idx = len(corpus_pairs)
-                corpus_pairs.append((frozenset(tokens), bas_text.strip(), fr_text.strip()))
+                corpus_pairs.append((tokens, bas_text.strip(), fr_text.strip()))
                 for tok in set(tokens):
                     bassa_index[tok].append(pair_idx)
             self._corpus_pairs = corpus_pairs
             self._corpus_bassa_index = dict(bassa_index)
+            self._corpus_exact = dict(exact)
         finally:
             if own_session:
                 db.close()
@@ -558,110 +556,88 @@ class DictionaryEngine(TranslationEngine):
                 candidates.append(word[:-2])  # quickly -> quick
         return candidates
 
-    def _corpus_search_bassa(self, text: str) -> tuple[str, float] | None:
-        """Find the best-matching corpus entry for a Bassa input.
+    def _reverse_lookup(self, text: str) -> str | None:
+        key = _bas_key(text)
+        exact = self._reverse.get(key)
+        if exact or has_tones(key):
+            return exact
+        candidates = self._reverse_relaxed.get(key, set())
+        return next(iter(candidates)) if len(candidates) == 1 else None
 
-        Scores each candidate as F1 × length-ratio penalty, where the
-        penalty is min(k,n)/max(k,n) on unique-token counts. This stops
-        short corpus entries that happen to share 2 common particles
-        from outranking a real verse match. Returns (fr_text, score)
-        when score >= 0.65 and at least 2 unique input tokens matched.
-        """
-        input_tokens = _bas_tokens(text)
-        if len(input_tokens) < 2:
+    def _corpus_example(self, text: str) -> tuple[str, str] | None:
+        """Find an ordered, approximate example; never use it as the translation."""
+        tokens = _bas_tokens(text)
+        if len(tokens) < 3:
             return None
-
-        input_set = set(input_tokens)
-        k = len(input_set)
-
-        candidate_counts: Counter = Counter()
-        for tok in input_set:
-            for idx in self._corpus_bassa_index.get(tok, []):
-                candidate_counts[idx] += 1
-
-        if not candidate_counts:
-            return None
-
+        numbers = [tok for tok in tokens if is_number_token(tok)]
+        candidates: Counter = Counter()
+        for tok in sorted(set(tokens)):
+            candidates.update(self._corpus_bassa_index.get(tok, ()))
         best_score = 0.0
-        best_fr = None
-        for idx, hit_count in candidate_counts.most_common(100):
-            tok_set, _bas, fr = self._corpus_pairs[idx]
-            n = len(tok_set)
-            f1 = (2 * hit_count) / (k + n)
-            length_ratio = min(k, n) / max(k, n)
-            score = f1 * length_ratio
+        best = None
+        for idx, hits in candidates.most_common(50):
+            if hits < 2:
+                break
+            other, bas, fr = self._corpus_pairs[idx]
+            if [tok for tok in other if is_number_token(tok)] != numbers:
+                continue
+            score = SequenceMatcher(None, tokens, other, autojunk=False).ratio()
             if score > best_score:
-                best_score = score
-                best_fr = fr
-
-        if best_score >= 0.65 and best_fr:
-            return best_fr, round(best_score, 2)
-        return None
+                best_score, best = score, (bas, fr)
+        return best if best_score >= 0.85 else None
 
     def _translate_bassa_to_fr(self, text: str) -> TranslationResult:
-        """Reverse lookup: Bassa → French using the pre-built reverse cache."""
         text = text.strip()
-        key = normalize_bassa(text).lower()
-        key_plain = unicodedata.normalize("NFD", key)
-        key_plain = "".join(c for c in key_plain if unicodedata.category(c) != "Mn")
-
-        # 1. Full-phrase match in dictionary reverse cache
-        fr = self._reverse_multi.get(key) or self._reverse_multi.get(key_plain)
-        if not fr:
-            fr = self._reverse.get(key) or self._reverse.get(key_plain)
-        if fr:
+        key = _bas_key(text)
+        dictionary_match = self._reverse.get(key)
+        corpus_matches = self._corpus_exact.get(key, set())
+        from_corpus = not dictionary_match and len(corpus_matches) == 1
+        exact = next(iter(corpus_matches)) if from_corpus else dictionary_match
+        if exact:
             return TranslationResult(
-                source_text=text, translated_text=fr,
-                source_language="bas", confidence=1.0,
-                word_translations=[WordTranslation(source=text, translated=fr, found=True)],
-                engine="dictionary",
+                source_text=text, translated_text=exact, source_language="bas", confidence=1.0,
+                word_translations=[WordTranslation(source=text, translated=exact, found=True)],
+                engine="dictionary+corpus" if from_corpus else "dictionary",
             )
 
-        # 2. Corpus phrase search (best-matching Bible verse)
-        corpus_match = self._corpus_search_bassa(text)
-        if corpus_match:
-            fr_text, recall = corpus_match
-            return TranslationResult(
-                source_text=text, translated_text=fr_text,
-                source_language="bas", confidence=recall,
-                word_translations=[WordTranslation(source=text, translated=fr_text, found=True)],
-                warnings=["Traduction approchée depuis le corpus — vérifiez le contexte."] if recall < 0.9 else [],
-                engine="dictionary+corpus",
-            )
-
-        # 3. Token-by-token fallback
-        tokens = re.findall(r"[a-zA-ZÀ-öø-ÿ']+", text)
+        tokens = tokenize_bassa(normalize_bassa(text))
         word_results = []
         i = 0
         while i < len(tokens):
-            matched = False
-            for length in range(min(4, len(tokens) - i), 1, -1):
-                phrase = " ".join(tokens[i:i + length]).lower()
-                phrase_plain = unicodedata.normalize("NFD", phrase)
-                phrase_plain = "".join(c for c in phrase_plain if unicodedata.category(c) != "Mn")
-                hit = self._reverse_multi.get(phrase) or self._reverse_multi.get(phrase_plain)
+            if is_number_token(tokens[i]):
+                word_results.append({"source": tokens[i], "translated": tokens[i], "found": True})
+                i += 1
+                continue
+            for length in range(min(4, len(tokens) - i), 0, -1):
+                phrase = " ".join(tokens[i:i + length])
+                hit = self._reverse_lookup(phrase)
                 if hit:
                     word_results.append({"source": phrase, "translated": hit, "found": True})
                     i += length
-                    matched = True
                     break
-            if not matched:
-                tok = tokens[i].lower()
-                tok_plain = unicodedata.normalize("NFD", tok)
-                tok_plain = "".join(c for c in tok_plain if unicodedata.category(c) != "Mn")
-                hit = self._reverse.get(tok) or self._reverse.get(tok_plain)
-                word_results.append({"source": tokens[i], "translated": hit or tokens[i], "found": hit is not None})
+            else:
+                tok = tokens[i]
+                word_results.append({"source": tok, "translated": tok, "found": False})
                 i += 1
 
         translated = " ".join(w["translated"] for w in word_results)
-        total = len(word_results)
-        found = sum(1 for w in word_results if w["found"])
-        confidence = round(found / total, 2) if total else 0.0
+        lexical = [w for w in word_results if not is_number_token(w["source"])]
+        coverage = sum(w["found"] for w in lexical) / len(lexical) if lexical else 0.0
         not_found = [w["source"] for w in word_results if not w["found"]]
-        warnings = [f"Mots non trouvés: {', '.join(not_found)}"] if not_found else []
+        warnings = []
+        if corpus_matches and len(corpus_matches) > 1:
+            warnings.append("Plusieurs traductions existent dans le corpus pour cette phrase.")
+        if not_found:
+            warnings.append(f"Mots non trouvés : {', '.join(not_found)}")
+        if len(tokens) > 1 and lexical:
+            warnings.append("Résultat mot à mot : le sens de la phrase reste à vérifier.")
+        example = self._corpus_example(text) if not corpus_matches else None
+        if example:
+            bas, fr = example
+            warnings.append(f"Exemple proche, pas une traduction : « {bas[:160]} » → « {fr[:160]} »")
         return TranslationResult(
             source_text=text, translated_text=translated,
-            source_language="bas", confidence=confidence,
+            source_language="bas", confidence=round(coverage, 2),
             word_translations=[WordTranslation(source=w["source"], translated=w["translated"], found=w["found"]) for w in word_results],
             warnings=warnings, engine="dictionary",
         )
@@ -712,7 +688,7 @@ class DictionaryEngine(TranslationEngine):
                     break
             if not matched:
                 # Single word lookup
-                bassa = self._lookup(tokens[i], source_language)
+                bassa = tokens[i] if is_number_token(tokens[i]) else self._lookup(tokens[i], source_language)
                 word_results.append({
                     "source": tokens[i],
                     "translated": bassa if bassa else tokens[i],
@@ -737,16 +713,18 @@ class DictionaryEngine(TranslationEngine):
         grammar_words_en = {"the", "a", "an", "is", "are", "was", "were", "do", "does", "did",
                             "am", "of", "to", "at"}
         grammar_words = grammar_words_fr if source_language == "fr" else grammar_words_en
-        content_words = [w for w in word_results if w["source"] not in grammar_words]
+        content_words = [w for w in word_results if w["source"] not in grammar_words and not is_number_token(w["source"])]
         total = len(content_words)
         found = sum(1 for w in content_words if w["found"])
         confidence = found / total if total > 0 else 0.0
 
         warnings = []
         not_found = [w["source"] for w in word_results
-                     if not w["found"] and w["source"] not in grammar_words]
+                     if not w["found"] and w["source"] not in grammar_words and not is_number_token(w["source"])]
         if not_found:
-            warnings.append(f"Words not in dictionary: {', '.join(not_found)}")
+            warnings.append(f"Mots non trouvés : {', '.join(not_found)}")
+        if len(tokens) > 1 and content_words:
+            warnings.append("Résultat mot à mot : le sens de la phrase reste à vérifier.")
 
         word_translations = [
             WordTranslation(source=w["source"], translated=w["translated"], found=w["found"])

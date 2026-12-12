@@ -1,6 +1,8 @@
 """Grammatical transformation rules for Bassa translation."""
 import re
 
+from backend.engine.tokenizer import is_number_token
+
 
 def apply_db_rules(word_results: list[dict], rules: list[dict]) -> list[dict]:
     """Apply admin-defined DB rules (GrammaticalRule) to the token list.
@@ -21,7 +23,7 @@ def apply_db_rules(word_results: list[dict], rules: list[dict]) -> list[dict]:
         except re.error:
             continue
         for t in result:
-            if compiled.match(t["source"]):
+            if not is_number_token(t["source"]) and compiled.match(t["source"]):
                 t["translated"] = transformation
                 t["found"] = True
     return result

@@ -350,7 +350,7 @@ class LLMEngine(TranslationEngine):
                 source_text=text,
                 translated_text=translated,
                 source_language=source_language,
-                confidence=0.90,
+                confidence=0.0,  # Aucun score de qualité calibré pour ce modèle.
                 word_translations=dict_result.word_translations,
                 warnings=[
                     f"Traduction générée par Claude ({settings.CLAUDE_MODEL}). "

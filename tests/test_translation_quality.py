@@ -1,0 +1,109 @@
+import pytest
+
+from backend.api import translate
+from backend.engine import dictionary_engine
+from backend.models.corpus import CorpusPair
+from backend.models.dictionary import DictionaryEntry
+
+
+@pytest.fixture
+def engine(client, db, monkeypatch):
+    factory = lambda: db.__class__(bind=db.get_bind())
+    monkeypatch.setattr(dictionary_engine, "SessionLocal", factory)
+    def load(*entries):
+        db.add_all(entries)
+        db.commit()
+        translate.register_engine("dictionary", dictionary_engine.DictionaryEngine())
+        return client
+    return load
+
+
+def _translate(client, text, source_language):
+    response = client.post("/api/translate", json={"text": text, "source_language": source_language})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_reverse_respects_distinct_letters_and_tones(engine):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="lune", bassa_word="sôñ"),
+        DictionaryEntry(source_language="fr", source_word="boire", bassa_word="nyó"),
+    )
+    assert _translate(client, "sôñ", "bas")["translated_text"] == "lune"
+    assert _translate(client, "soñ", "bas")["translated_text"] == "lune"
+    assert _translate(client, "son", "bas")["translated_text"] == "son"
+    assert _translate(client, "nyo", "bas")["translated_text"] == "boire"
+    assert _translate(client, "nyò", "bas")["translated_text"] == "nyò"
+
+
+def test_relaxed_tonal_lookup_does_not_pick_an_arbitrary_sense(engine):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="sens A", bassa_word="nyó"),
+        DictionaryEntry(source_language="fr", source_word="sens B", bassa_word="nyò"),
+    )
+    assert _translate(client, "nyó", "bas")["translated_text"] == "sens A"
+    assert _translate(client, "nyò", "bas")["translated_text"] == "sens B"
+    assert _translate(client, "nyo", "bas")["translated_text"] == "nyo"
+
+
+@pytest.mark.parametrize("source_language", ["fr", "en", "bas"])
+def test_numeric_literals_survive_lexical_fallback(engine, source_language):
+    client = engine()
+    data = _translate(client, "test 12 500,75 ; 14:30 le 10/12/2026 à -3%", source_language)
+    for literal in ("12 500,75", "14:30", "10/12/2026", "-3%"):
+        assert literal in data["translated_text"]
+
+
+def test_corpus_soft_matches_are_examples_only(engine):
+    # Artificial tokens exercise ranking independently of linguistic judgments.
+    client = engine(CorpusPair(
+        source_language="fr", source_text="Traduction de référence",
+        bassa_text="téka béna móna déna kóla dóna sóna", is_verified=True,
+    ))
+    exact = _translate(client, "téka béna móna déna kóla dóna sóna", "bas")
+    assert exact["engine"] == "dictionary+corpus"
+    assert exact["translated_text"] == "Traduction de référence"
+    near = _translate(client, "téka béna móna déna kóla dóna tána", "bas")
+    assert near["engine"] == "dictionary"
+    assert near["translated_text"] != exact["translated_text"]
+    assert any("Exemple proche, pas une traduction" in warning for warning in near["warnings"])
+    reversed_words = _translate(client, "sóna dóna kóla déna móna béna téka", "bas")
+    assert reversed_words["translated_text"] != exact["translated_text"]
+    assert not any("Exemple proche" in warning for warning in reversed_words["warnings"])
+
+
+def test_corpus_does_not_reuse_unverified_or_conflicting_translations(engine):
+    client = engine(
+        CorpusPair(source_language="fr", source_text="A", bassa_text="téka béna móna", is_verified=False),
+        CorpusPair(source_language="fr", source_text="B", bassa_text="móna déna kóla", is_verified=True),
+        CorpusPair(source_language="fr", source_text="C", bassa_text="móna déna kóla", is_verified=True),
+    )
+    assert _translate(client, "téka béna móna", "bas")["engine"] == "dictionary"
+    conflicting = _translate(client, "móna déna kóla", "bas")
+    assert conflicting["engine"] == "dictionary"
+    assert any("Plusieurs traductions" in warning for warning in conflicting["warnings"])
+
+
+def test_generation_does_not_claim_a_calibrated_score():
+    from types import SimpleNamespace
+    from backend.engine.llm_engine import LLMEngine
+
+    llm = LLMEngine.__new__(LLMEngine)
+    llm._response_cache = {}
+    llm._fallback = None
+    llm._build_user_message = lambda *_: "texte de test"
+    llm._client = SimpleNamespace(messages=SimpleNamespace(
+        create=lambda **_: SimpleNamespace(content=[SimpleNamespace(text="nyó")]),
+    ))
+    llm._dict_engine = SimpleNamespace(translate=lambda *_: SimpleNamespace(word_translations=[]))
+    output = llm.translate("boire", "fr")
+    assert output.engine == "llm-claude"
+    assert output.confidence == 0.0
+    assert output.translated_text == "nyó"
+
+
+def test_translation_page_uses_result_origin_instead_of_certainty_bar(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Traduction automatique non vérifiée" in page.text
+    assert "Math.round(result.confidence" not in page.text
