@@ -37,20 +37,27 @@ def read_pairs(path, *, pilote_interne=False):
     return rows
 
 
-def local_api(url):
+def local_api(url, engine_type="dictionary"):
     parsed = urlsplit(url)
     if (parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "::1", "localhost"}
             or parsed.path not in {"", "/"} or parsed.username or parsed.password or parsed.query or parsed.fragment):
         raise ValueError("L'API doit être un serveur HTTP local de test, sans chemin.")
     opener = build_opener(ProxyHandler({}), NoRedirect())
     endpoint = url.rstrip("/") + "/api/translate"
+    if engine_type == "llm":
+        with opener.open(endpoint + "/engines", timeout=10) as response:
+            engines = json.load(response)["available"]
+        if "llm" not in engines:
+            raise ValueError("Le moteur LLM doit être disponible sur l'API locale d'évaluation.")
 
     def translate(text, source, _target):
         request = Request(endpoint, data=json.dumps(
-            {"text": text, "source_language": source, "engine_type": "dictionary"}
+            {"text": text, "source_language": source, "engine_type": engine_type}
         ).encode(), headers={"Content-Type": "application/json"})
         with opener.open(request, timeout=40) as response:
             result = json.load(response)
+        if engine_type == "llm" and result["engine"] == "reviewed-memory":
+            raise ValueError("Une référence de test est déjà dans la mémoire guidée : pilote à refaire.")
         return result["translated_text"], result["engine"], result["warnings"]
     return translate
 
@@ -131,10 +138,20 @@ def local_madlad_ct2(folder, threads=4):
     return translate
 
 
-def evaluate(rows, engines):
+def require_provider_rights(rows, *, pilote_interne):
+    if pilote_interne or any((row.get("partage_fournisseur") or "").strip().lower() != "oui" for row in rows):
+        raise ValueError(
+            "Comparaison LLM refusée : corpus indépendant et autorisation explicite de transfert "
+            "au fournisseur requis pour chaque paire (colonne partage_fournisseur)."
+        )
+
+
+def evaluate(rows, engines, *, forward_only=()):
     for row in rows:
         for source, target in (("fr", "bas"), ("bas", "fr")):
             for name, translate in engines.items():
+                if name in forward_only and source != "fr":
+                    continue
                 start = time.perf_counter()
                 output, engine, warnings = translate(row[source].strip(), source, target)
                 yield {
@@ -154,12 +171,21 @@ def main():
     parser.add_argument("--madlad-local", type=Path)
     parser.add_argument("--madlad-ct2", type=Path)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--api-llm-temoin", help="API locale expérimentale sans fichier de guidance.")
+    parser.add_argument("--api-llm-guide", help="API locale expérimentale avec guidance autorisée.")
     parser.add_argument("--pilote-interne", action="store_true",
                         help="Jeu du projet réservé à un diagnostic interne, sans redistribution.")
     parser.add_argument("--sortie", type=Path, required=True)
     args = parser.parse_args()
     try:
         rows = read_pairs(args.paires, pilote_interne=args.pilote_interne)
+        experiments = {name: url for name, url in {
+            "llm-temoin": args.api_llm_temoin, "llm-guide": args.api_llm_guide,
+        }.items() if url}
+        if experiments:
+            require_provider_rights(rows, pilote_interne=args.pilote_interne)
+            if len(set(experiments.values())) != len(experiments):
+                raise ValueError("Les modes guidé et témoin exigent deux instances distinctes.")
         engines = {}
         if args.api_locale:
             engines["reference-dictionnaire"] = local_api(args.api_locale)
@@ -169,11 +195,12 @@ def main():
             engines["madlad"] = local_madlad(args.madlad_local)
         if args.madlad_ct2:
             engines["madlad-ct2"] = local_madlad_ct2(args.madlad_ct2, threads=args.threads)
+        engines.update({name: local_api(url, engine_type="llm") for name, url in experiments.items()})
         if not engines:
             parser.error("Indiquez au moins un moteur local.")
         counts = Counter()
         with args.sortie.open("x", encoding="utf-8") as stream:
-            for result in evaluate(rows, engines):
+            for result in evaluate(rows, engines, forward_only=experiments):
                 stream.write(json.dumps(result, ensure_ascii=False) + "\n")
                 counts[(result["candidat"], result["direction"])] += 1
         for (name, direction), size in counts.items():

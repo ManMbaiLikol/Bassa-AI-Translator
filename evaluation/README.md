@@ -73,3 +73,9 @@ et l'évaluation ne modifie aucun historique.
 second test externe. Les fichiers de test Basaa↔français nécessitent un accès
 autorisé au dépôt Hugging Face ; ne pas les remplacer par un miroir ni les
 utiliser pour entraîner un candidat comparé sur ce même jeu.
+
+## Comparaison suivante : génération avec ou sans exemples
+
+Le [protocole du guidage LLM](guidage-llm.md) précise la préparation du fichier
+d'exemples privés, les autorisations de transfert, et les deux conditions à
+comparer. Le pilote MADLAD int8 reste documenté dans [son rapport](pilote-2026-12-12.md).

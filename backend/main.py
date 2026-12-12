@@ -21,7 +21,7 @@ def _build_engines() -> dict:
     """Instancie et retourne les moteurs de traduction selon la configuration.
 
     Stratégie "auto" :
-      - Si ANTHROPIC_API_KEY est renseignée → LLM (avec ML comme fallback si dispo)
+      - Si ANTHROPIC_API_KEY est renseignée → LLM (avec dictionnaire de secours)
       - Sinon si sentence-transformers est installé → ML
       - Sinon → Dictionary
 
@@ -79,7 +79,6 @@ def _build_engines() -> dict:
             if _HAS_ANTHROPIC:
                 engines["llm"] = LLMEngine(
                     api_key=settings.ANTHROPIC_API_KEY,
-                    fallback_engine=ml_engine or engines["dictionary"],
                     # Instance partagée : le dictionnaire n'est chargé qu'une seule fois
                     dict_engine=engines["dictionary"],
                 )

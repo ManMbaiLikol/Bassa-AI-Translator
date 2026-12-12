@@ -32,6 +32,10 @@ def is_number_token(token: str) -> bool:
     return _NUMBER_RE.fullmatch(token) is not None
 
 
+def numeric_literals(text: str) -> list[str]:
+    return _NUMBER_RE.findall(text)
+
+
 def tokenize_bassa(text: str) -> list[str]:
     return _RE_BAS.findall(text)
 

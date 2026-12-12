@@ -87,13 +87,12 @@ def test_corpus_does_not_reuse_unverified_or_conflicting_translations(engine):
 def test_generation_does_not_claim_a_calibrated_score():
     from types import SimpleNamespace
     from backend.engine.llm_engine import LLMEngine
+    from backend.engine.translation_guidance import GuidanceMemory
 
     llm = LLMEngine.__new__(LLMEngine)
-    llm._response_cache = {}
-    llm._fallback = None
-    llm._build_user_message = lambda *_: "texte de test"
+    llm._guidance = GuidanceMemory()
     llm._client = SimpleNamespace(messages=SimpleNamespace(
-        create=lambda **_: SimpleNamespace(content=[SimpleNamespace(text="nyó")]),
+        create=lambda **_: SimpleNamespace(content=[SimpleNamespace(text="nyó")], stop_reason="end_turn"),
     ))
     llm._dict_engine = SimpleNamespace(translate=lambda *_: SimpleNamespace(word_translations=[]))
     output = llm.translate("boire", "fr")

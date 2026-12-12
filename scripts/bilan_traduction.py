@@ -38,6 +38,10 @@ def summarize(rows):
             "chrF++": round(metric.corpus_score(outputs, [[r["reference"] for r in group]]).score, 2),
             "copies_source": sum(_normalized(r["sortie"]) == _normalized(r["source"]) for r in group),
             "sorties_vides": sum(not output.strip() for output in outputs),
+            "replis_dictionnaire": sum(
+                r.get("moteur") == "dictionary" for r in group
+            ) if candidate.startswith("llm-") else None,
+            "abstentions_explicites": sum(r.get("moteur") == "translation-unavailable" for r in group),
             "latence_p50_ms": round(median(latencies), 1),
             "latence_p95_ms": round(latencies[math.ceil(len(group) * .95) - 1], 1),
         })

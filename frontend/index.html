@@ -106,10 +106,12 @@
             </div>
             <div class="translate-box">
                 <label x-text="sourceLang === 'bas' ? 'Traduction en Fran\u00e7ais' : 'Traduction en Bassa'"></label>
-                <div class="result-area" :class="{ 'empty': !result }" x-text="result ? result.translated_text : 'La traduction appara\u00eetra ici...'"></div>
+                <div class="result-area" :class="{ 'empty': !result }" x-text="result ? (result.engine === 'translation-unavailable' ? 'Aucune traduction fiable disponible.' : result.translated_text) : 'La traduction appara\u00eetra ici...'"></div>
                 <template x-if="result">
-                    <p class="conf-text" x-text="result.engine === 'dictionary+corpus'
+                    <p x-show="result.engine !== 'translation-unavailable'" class="conf-text" x-text="result.engine === 'dictionary+corpus'
                         ? 'Correspondance exacte du corpus'
+                        : result.engine === 'reviewed-memory'
+                            ? 'Traduction relue par un locuteur'
                         : result.engine === 'dictionary'
                             ? 'Résultat du dictionnaire'
                             : result.engine === 'ml-retrieval' || result.engine === 'ml+dictionary'
@@ -159,10 +161,10 @@
         <!-- Feedback traduction -->
         <template x-if="result && result.history_id">
             <div x-show="!feedbackSent" style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-top:1rem;padding:0.75rem 1rem;background:#f8f9fa;border-radius:10px;font-size:0.9rem;">
-                <span style="color:var(--text-muted);">Cette traduction est-elle correcte ?</span>
+                <span style="color:var(--text-muted);" x-text="result.engine === 'translation-unavailable' ? 'Connais-tu la traduction ?' : 'Cette traduction est-elle correcte ?'"></span>
                 <template x-if="getUser()">
                     <span style="display:flex;gap:0.5rem;">
-                        <button class="btn btn-sm" style="background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;" @click="sendFeedback(true)">👍 Proposer cette traduction</button>
+                        <button class="btn btn-sm" style="background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;" x-show="result.engine !== 'translation-unavailable'" @click="sendFeedback(true)">👍 Proposer cette traduction</button>
                         <button class="btn btn-sm" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;" @click="openFeedbackCorrection()">👎 Corriger</button>
                     </span>
                 </template>

@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # Clé API Anthropic (Claude) pour le moteur LLM
     ANTHROPIC_API_KEY: str = ""
 
+    # Mémoire privée et explicitement approuvée ; jamais le corpus général.
+    LLM_GUIDANCE_FILE: str = ""
+
     # Modèle Claude : haiku (rapide/économique) ou sonnet (meilleure qualité)
     # claude-haiku-4-5-20251001 | claude-sonnet-4-6
     CLAUDE_MODEL: str = "claude-haiku-4-5-20251001"

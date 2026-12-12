@@ -94,3 +94,18 @@ def test_local_sqlite_baseline_loads_only_reader_data(tmp_path):
     assert run("témoin", "fr", "bas")[0] == "exemple"
     assert run("exemple", "bas", "fr")[0] == "témoin"
     assert path.read_bytes() == before
+
+
+def test_guided_comparison_requires_provider_permission_and_is_forward_only():
+    from scripts.evaluer_traduction import require_provider_rights
+
+    row = _fixture(partage_fournisseur="non")
+    with pytest.raises(ValueError, match="autorisation explicite"):
+        require_provider_rights([row], pilote_interne=False)
+    row["partage_fournisseur"] = "oui"
+    with pytest.raises(ValueError, match="autorisation explicite"):
+        require_provider_rights([row], pilote_interne=True)
+    require_provider_rights([row], pilote_interne=False)
+    results = list(evaluate([row], {"llm-guide": lambda t, s, d: ("test", "llm-claude", [])},
+                            forward_only={"llm-guide"}))
+    assert [r["direction"] for r in results] == ["fr→bas"]
