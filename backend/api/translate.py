@@ -58,7 +58,8 @@ def translate(
     if len(data.text) > 5000:
         raise HTTPException(status_code=400, detail="Texte trop long (max 5000 caractères)")
 
-    engine = get_engine(data.engine_type)
+    # Seul le dictionnaire prend actuellement en charge le sens bàsàa → français.
+    engine = _engines.get("dictionary") if data.source_language == "bas" else get_engine(data.engine_type)
     if engine is None:
         raise HTTPException(status_code=503, detail="Moteur de traduction introuvable")
 
@@ -128,60 +129,68 @@ def translate_feedback(
     db: Session = Depends(get_db),
     user: User | None = Depends(get_optional_user),
 ):
-    """Feedback sur une traduction.
-
-    - 👍 add_to_corpus=True sans corrected_text : ajoute directement au corpus
-      (la traduction était correcte — faible risque).
-    - 👎 corrected_text fourni : crée une Contribution soumise pour relecture
-      par un reviewer avant intégration.
-    """
+    """Soumet l'évaluation au circuit de relecture, sans écrire dans le corpus."""
+    from backend.models.contribution import Contribution, ContributionStatus, ContributionType
     from backend.models.corpus import CorpusPair
-    from backend.models.contribution import Contribution, ContributionType
-
-    history = db.query(TranslationHistory).filter(TranslationHistory.id == data.history_id).first()
-    if not history:
-        raise HTTPException(status_code=404, detail="Traduction introuvable")
 
     if not data.add_to_corpus:
         return {"status": "ok"}
-
     if not user:
         raise HTTPException(status_code=401, detail="Connexion requise pour contribuer au corpus")
 
-    # Correction fournie par l'utilisateur → passe par la file de révision
-    if data.corrected_text and data.corrected_text.strip():
-        contrib = Contribution(
-            contributor_id=user.id,
-            type=ContributionType.corpus,
-            source_language=history.source_language,
-            source_text=history.source_text,
-            bassa_text=data.corrected_text.strip(),
-            notes=f"Correction de la traduction automatique (histoire #{history.id})",
-        )
-        db.add(contrib)
-        db.commit()
-        db.refresh(contrib)
-        return {"status": "pending_review", "contribution_id": contrib.id}
-
-    # Traduction jugée correcte → ajout direct au corpus
-    exists = db.query(CorpusPair).filter(
-        CorpusPair.source_language == history.source_language,
-        CorpusPair.source_text == history.source_text,
+    history = db.query(TranslationHistory).filter(
+        TranslationHistory.id == data.history_id,
+        TranslationHistory.user_id == user.id,
     ).first()
-    if exists:
-        return {"status": "already_exists", "pair_id": exists.id}
+    if not history:
+        raise HTTPException(status_code=404, detail="Traduction introuvable")
 
-    pair = CorpusPair(
-        source_language=history.source_language,
-        source_text=history.source_text,
-        bassa_text=history.translated_text,
-        is_verified=False,
+    corrected = (data.corrected_text or "").strip()
+    if data.corrected_text is not None and not corrected:
+        raise HTTPException(status_code=422, detail="La correction ne peut pas être vide")
+    target_text = corrected if data.corrected_text is not None else history.translated_text.strip()
+    if not target_text or len(target_text) > 5000:
+        raise HTTPException(status_code=422, detail="Le texte proposé doit contenir de 1 à 5000 caractères")
+
+    # Le corpus est stocké dans le sens français/anglais → bàsàa.
+    if history.source_language == "bas":
+        source_language = "fr"
+        source_text, bassa_text = target_text, history.source_text.strip()
+    else:
+        source_language = history.source_language
+        source_text, bassa_text = history.source_text.strip(), target_text
+
+    # Certaines collations MySQL ignorent les accents. Garder les tons distincts
+    # en vérifiant aussi l'égalité exacte des deux textes côté Python.
+    existing_pairs = db.query(CorpusPair).filter_by(
+        source_language=source_language, source_text=source_text,
+        bassa_text=bassa_text, is_verified=True,
     )
-    db.add(pair)
-    db.commit()
-    db.refresh(pair)
+    for pair in existing_pairs:
+        if (pair.source_text, pair.bassa_text) == (source_text, bassa_text):
+            return {"status": "already_exists", "pair_id": pair.id}
 
-    return {"status": "added", "pair_id": pair.id}
+    pending = db.query(Contribution).filter_by(
+        contributor_id=user.id, type=ContributionType.corpus,
+        source_language=source_language, source_text=source_text, bassa_text=bassa_text,
+    ).filter(Contribution.status.in_((ContributionStatus.submitted, ContributionStatus.under_review)))
+    for contribution in pending:
+        if (contribution.source_text, contribution.bassa_text) == (source_text, bassa_text):
+            return {"status": "pending_review", "contribution_id": contribution.id}
+
+    contribution = Contribution(
+        contributor_id=user.id,
+        type=ContributionType.corpus,
+        source_language=source_language,
+        source_text=source_text,
+        bassa_text=bassa_text,
+        notes="Correction proposée depuis le traducteur." if corrected
+        else "Traduction proposée pour validation depuis le traducteur.",
+    )
+    db.add(contribution)
+    db.commit()
+    db.refresh(contribution)
+    return {"status": "pending_review", "contribution_id": contribution.id}
 
 
 @router.get("/translate/engines")

@@ -1,0 +1,31 @@
+# Refonte de BassaAI Translator
+
+## Premier lot : fiabiliser le traducteur et les contributions
+
+- Pour le sens bàsàa → français, utiliser le dictionnaire et la recherche dans
+  le corpus existants. Les autres moteurs ne sont pas validés pour ce sens.
+- Relier une traduction effectuée après connexion à son auteur. Le traducteur
+  reste utilisable sans compte ; la contribution exige une connexion.
+- Une confirmation ou une correction issue du traducteur devient une
+  proposition. Un relecteur décide de son intégration. Les tons et les lettres
+  spécifiques restent présents dans les textes proposés et publiés.
+- Conserver dans le corpus le sens français/anglais → bàsàa, y compris
+  lorsqu'une proposition vient d'une traduction dans le sens inverse.
+- Aucune migration, modification d'entrées existantes ou mise en production
+  ne fait partie de ce lot.
+
+## Prochain lot : tester la qualité avant de changer de modèle
+
+1. Constituer avec des locuteurs un jeu de validation distinct du corpus
+   d'entraînement : phrases du quotidien, variantes tonales, expressions
+   idiomatiques et exemples dans les deux sens. Documenter source, droits
+   d'usage et statut de relecture ; ne pas publier les apports privés.
+2. Mesurer séparément le sens correct, la naturalité, la fidélité des tons et
+   les cas où le système devrait signaler son incertitude. Comparer les moteurs
+   sur le même jeu, par sens de traduction, avant de choisir le mode automatique.
+3. Inventorier les sources du corpus historique et prévoir une évaluation ciblée
+   des entrées importées et non relues. N'ajouter au futur jeu de référence que
+   des exemples autorisés et validés ; ne pas traiter une ancienne importation
+   ou une sortie d'IA comme une validation humaine.
+4. Tester la validation et les parcours mobiles sur un environnement de
+   préproduction. Prévoir un retour arrière avant tout déploiement Railway.

@@ -29,5 +29,5 @@ class TranslateResponse(BaseModel):
 
 class TranslateFeedback(BaseModel):
     history_id: int
-    corrected_text: str | None = None  # texte Bassa corrigé par l'utilisateur
-    add_to_corpus: bool = False        # True = ajouter au corpus (en attente de validation)
+    corrected_text: str | None = None  # texte cible corrigé par l'utilisateur
+    add_to_corpus: bool = False        # True = soumettre une proposition au circuit de relecture

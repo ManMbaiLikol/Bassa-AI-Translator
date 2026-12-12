@@ -165,7 +165,7 @@
                 <span style="color:var(--text-muted);">Cette traduction est-elle correcte ?</span>
                 <template x-if="getUser()">
                     <span style="display:flex;gap:0.5rem;">
-                        <button class="btn btn-sm" style="background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;" @click="sendFeedback(true)">👍 Correcte — ajouter au corpus</button>
+                        <button class="btn btn-sm" style="background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;" @click="sendFeedback(true)">👍 Proposer cette traduction</button>
                         <button class="btn btn-sm" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;" @click="openFeedbackCorrection()">👎 Corriger</button>
                     </span>
                 </template>
@@ -176,7 +176,7 @@
         </template>
         <template x-if="result && result.history_id">
             <div x-show="feedbackSent" style="padding:0.6rem 1rem;background:#d1fae5;border-radius:10px;font-size:0.875rem;color:#065f46;margin-top:0.5rem;">
-                Merci ! Ce retour enrichit le corpus Bassa.
+                Merci ! Ton retour a été pris en compte.
             </div>
         </template>
 
@@ -304,9 +304,8 @@
                 try {
                     const body = { text: this.inputText, source_language: this.sourceLang };
                     if (this.engineType) body.engine_type = this.engineType;
-                    const resp = await fetch('/api/translate', {
+                    const resp = await apiFetch('/api/translate', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(body)
                     });
                     if (resp.ok) {
@@ -349,8 +348,8 @@
                         this.feedbackSent = true;
                         this.correctionOpen = false;
                         if (data.status === 'already_exists') showToast('D\u00e9j\u00e0 pr\u00e9sent dans le corpus.');
-                        else if (data.status === 'pending_review') showToast('Correction soumise — merci ! Elle sera vérifiée avant intégration.');
-                        else showToast('Ajout\u00e9 au corpus — merci\u00a0!');
+                        else if (data.status === 'pending_review') showToast('Proposition en attente de validation. Merci !');
+                        else showToast('Merci pour ton retour !');
                     } else {
                         const err = await resp.json();
                         showToast(err.detail || 'Erreur', 'error');
