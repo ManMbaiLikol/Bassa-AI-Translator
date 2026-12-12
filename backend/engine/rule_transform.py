@@ -1,7 +1,46 @@
 """Grammatical transformation rules for Bassa translation."""
 import re
 
-from backend.engine.tokenizer import is_number_token
+from backend.engine.tokenizer import is_number_token, tokenize_french
+
+
+# Construction labels are not translation templates. Negation placement depends
+# on the verb/auxiliary and mood; the lexical fallback cannot check either.
+# Observed contrasts: Jean 4; 1 Jean 4:1; Jean 7:30,39; Jean 16:10,16,21.
+_FRENCH_NEGATIVE_LABELS = {
+    "pas": "négation simple",
+    "plus": "arrêt ou disparition",
+    "jamais": "négation temporelle",
+    "ni": "négation coordonnée",
+    "rien": "négation d’objet",
+    "aucun": "absence",
+    "aucune": "absence",
+}
+_CLAUSE_BOUNDARY = re.compile(r"(?<!\d)[.,;:!?]|[.,;:!?](?!\d)|\n")
+
+
+def french_unresolved_negation(text: str) -> str | None:
+    """Identify clear cases before the dictionary breaks the sentence into words."""
+    for clause in _CLAUSE_BOUNDARY.split(text):
+        tokens = tokenize_french(clause)
+        if tokens[:2] == ["pas", "encore"]:
+            return "action pas encore accomplie"
+        if "ne" not in tokens:
+            continue
+        pos = tokens.index("ne")
+        tail = tokens[pos + 1:]
+        for index, token in enumerate(tail):
+            if token in {"ne", "que"}:
+                # A restriction or a new clause is not a simple negation.
+                break
+            if token == "pas" and tail[index + 1:index + 2] == ["encore"]:
+                return "action pas encore accomplie"
+            if token == "pas" and pos == 0 and "?" not in text:
+                return "interdiction ou consigne négative"
+            if token in _FRENCH_NEGATIVE_LABELS:
+                return _FRENCH_NEGATIVE_LABELS[token]
+        return "construction avec « ne » à vérifier"
+    return None
 
 
 def apply_db_rules(word_results: list[dict], rules: list[dict]) -> list[dict]:
@@ -52,26 +91,6 @@ def apply_french_rules(tokens: list[str], translated_tokens: list[dict]) -> list
         if t["source"] in ("au", "aux") and not t["found"]:
             t["translated"] = "i"
             t["found"] = True
-
-    # Rule 3: Handle negation "ne...pas" -> marqueur post-verbal "ɓé"
-    # En Bassa la négation est post-verbale : "sujet + temps + verbe + ɓé + complément"
-    # Source : LGMEF 2024 ex.9 "Kɛlâm a-ŋ-âŋ ɓé kaat" = "Kelam ne lit pas de livre"
-    i = 0
-    new_result = []
-    while i < len(result):
-        if result[i]["source"] == "ne":
-            # Supprimer "ne" (la négation se marque par ɓé après le verbe)
-            i += 1
-            continue
-        if result[i]["source"] == "pas":
-            # Ajouter ɓé après le dernier mot traduit (= après le verbe)
-            if new_result:
-                new_result[-1]["translated"] += " ɓé"
-            i += 1
-            continue
-        new_result.append(result[i])
-        i += 1
-    result = new_result
 
     return result
 

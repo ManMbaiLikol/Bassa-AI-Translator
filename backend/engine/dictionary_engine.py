@@ -14,7 +14,7 @@ from backend.models.grammar import GrammaticalRule
 from backend.engine.base import TranslationEngine, TranslationResult, WordTranslation
 from backend.engine.tokenizer import is_number_token, source_lookup_key, tokenize, tokenize_bassa
 from backend.services.tonal import has_tones, strip_tones
-from backend.engine.rule_transform import apply_rules, apply_db_rules
+from backend.engine.rule_transform import apply_rules, apply_db_rules, french_unresolved_negation
 
 
 # Mapping of standalone modifier diacritics to combining marks.
@@ -423,6 +423,7 @@ class DictionaryEngine(TranslationEngine):
         """
         self._cache = {"fr": {}, "en": {}}
         self._multi_word = {"fr": {}, "en": {}}
+        self._verified_fr_phrases = set()
         self._reverse = {}
         self._reverse_relaxed = {}
         self._corpus_exact = {}
@@ -454,6 +455,8 @@ class DictionaryEngine(TranslationEngine):
                     self._multi_word[lang] = {}
                 if " " in word:
                     self._multi_word[lang][word] = bassa
+                    if lang == "fr" and entry.is_verified:
+                        self._verified_fr_phrases.add(word)
                 else:
                     self._cache[lang][word] = bassa
                 # D'abord indexer la graphie exacte. L'index détendu est séparé
@@ -653,8 +656,16 @@ class DictionaryEngine(TranslationEngine):
 
         # Step 1: Check for full-text match in multi-word entries
         text_lower = source_lookup_key(text)
-        multi_match = self._multi_word.get(source_language, {}).get(text_lower)
-        if multi_match:
+        phrases = self._multi_word.get(source_language, {})
+        multi_match = phrases.get(text_lower)
+        negation = french_unresolved_negation(text) if source_language == "fr" else None
+        # A single final full stop is not a change of mood. Do not strip '?'.
+        if negation and not multi_match and re.search(r"[^.\d]\.$", text_lower):
+            without_period = text_lower[:-1].rstrip()
+            if without_period in self._verified_fr_phrases:
+                text_lower = without_period
+                multi_match = phrases.get(text_lower)
+        if multi_match and (not negation or text_lower in self._verified_fr_phrases):
             return TranslationResult(
                 source_text=text,
                 translated_text=multi_match,
@@ -662,6 +673,13 @@ class DictionaryEngine(TranslationEngine):
                 confidence=1.0,
                 word_translations=[WordTranslation(source=text_lower, translated=multi_match, found=True)],
                 engine="dictionary",
+            )
+
+        if negation:
+            return TranslationResult(
+                source_text=text, translated_text="", source_language=source_language,
+                confidence=0.0, engine="translation-unavailable",
+                warnings=[f"{negation.capitalize()} : aucune traduction de phrase vérifiée dans le dictionnaire."],
             )
 
         # Step 2: Tokenize

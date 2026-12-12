@@ -142,3 +142,41 @@ def test_word_by_word_result_is_labelled_even_at_full_coverage(engine):
     result = _translate(client, "Voici ma femme", "fr")
     assert result["confidence"] == 1.0  # legacy API value measures coverage only
     assert any("mot à mot" in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize(("source", "kind"), [
+    ("Le voisin ne ferme pas la fenêtre.", "Négation simple"),
+    ("N’ouvrez pas le volet !", "Interdiction"),
+    ("N’ouvrez-vous pas le volet ?", "Négation simple"),
+    ("La lampe ne brille plus.", "Arrêt ou disparition"),
+    ("Le facteur n’est pas encore passé.", "Action pas encore accomplie"),
+    ("Le bus ne s’arrête jamais à ce rond-point.", "Négation temporelle"),
+    ("Le train ne s'arrête ni ici ni là.", "Négation coordonnée"),
+    ("Elle ne fait que lire.", "Construction avec"),
+])
+def test_dictionary_abstains_when_missing_full_negative_expression(engine, source, kind):
+    client = engine()
+    result = _translate(client, source, "fr")
+    assert result["engine"] == "translation-unavailable"
+    assert result["source_text"] == source
+    assert result["translated_text"] == ""
+    assert any(warning.startswith(kind) for warning in result["warnings"])
+
+
+def test_exact_verified_negative_phrase_can_be_reused(engine):
+    client = engine(
+        DictionaryEntry(source_language="fr", source_word="le bus ne passe pas", bassa_word="témoin", is_verified=True),
+        DictionaryEntry(source_language="fr", source_word="la lampe ne brille plus", bassa_word="non relu", is_verified=False),
+    )
+    assert _translate(client, "Le bus ne passe pas", "fr")["translated_text"] == "témoin"
+    assert _translate(client, "Le bus ne passe pas.", "fr")["translated_text"] == "témoin"
+    assert _translate(client, "Le bus ne passe pas ?", "fr")["engine"] == "translation-unavailable"
+    assert _translate(client, "La lampe ne brille plus", "fr")["engine"] == "translation-unavailable"
+
+
+def test_lexical_pas_or_comparative_plus_is_not_a_negation(engine):
+    client = engine()
+    for phrase in ("Un pas de côté.", "Plus de lumière arrive ici."):
+        result = _translate(client, phrase, "fr")
+        assert result["engine"] == "dictionary"
+        assert "ɓé" not in result["translated_text"]
