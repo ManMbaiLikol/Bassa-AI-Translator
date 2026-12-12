@@ -1,0 +1,64 @@
+name: Vérifier la migration MySQL BassaAI
+
+on:
+  push:
+    branches: [refonte-bassaai-lot-1]
+    paths:
+      - 'alembic/**'
+      - 'backend/**'
+      - 'frontend/**'
+      - 'requirements-railway.txt'
+      - 'scripts/tester_migration_mysql.py'
+      - '.github/workflows/mysql-migration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-root-test
+          MYSQL_DATABASE: bassa_smoke
+          MYSQL_USER: bassa_test
+          MYSQL_PASSWORD: disposable-bassa-test
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      ENGINE_TYPE: dictionary
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Configurer la connexion au MySQL de test
+        env:
+          MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: echo "DATABASE_URL=mysql+pymysql://bassa_test:disposable-bassa-test@127.0.0.1:${MYSQL_PORT}/bassa_smoke?charset=utf8mb4" >> "$GITHUB_ENV"
+      - name: Installer les dépendances Railway
+        run: python -m pip install -r requirements-railway.txt
+      - name: Confirmer la régression avant migration
+        run: |
+          python -m alembic upgrade 0003_add_bassa_normalized
+          python -m scripts.tester_migration_mysql before
+      - name: Vérifier la migration, les traductions et l’historique
+        run: |
+          python -m alembic upgrade head
+          python -m scripts.tester_migration_mysql after
+      - name: Vérifier que le retour arrière refuse la troncature
+        run: |
+          if python -m alembic downgrade 0003_add_bassa_normalized > downgrade.log 2>&1; then
+            echo "Le retour arrière aurait tronqué le code bas."
+            exit 1
+          fi
+          grep -F 'Cannot narrow source_language while three-letter codes exist' downgrade.log
